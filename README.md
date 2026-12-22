@@ -174,6 +174,24 @@ another.
 
 ---
 
+## Asset Screener
+
+The same SEC data, pointed the other way. Asset Researcher goes deep on
+one company; `asset_screener/` goes across five hundred and ranks them on
+criteria a reader chooses and weights - a hundred and eleven of them,
+each a one-line formula over filed line items, plus any a reader writes
+or uploads. It calls no model, keeps every fact with the date it was
+filed, and runs as its own app:
+
+```bash
+python scripts/build-screener-data.py facts    # SEC filings, about nine minutes
+python scripts/build-screener-data.py quotes
+streamlit run screener_app.py
+```
+
+Section 8 of [NOTES.md](NOTES.md) is the account of it, and section 11 of
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) the technical reference.
+
 ## Reading further
 
 - **[NOTES.md](NOTES.md)** is the one written account: every choice and why,
@@ -201,6 +219,10 @@ Finnhub supplies quotes, company profiles, peer lists and news headlines. The
 free tier restricts commercial use and redistribution. **Exported notes embed
 Finnhub data**, so anything beyond personal evaluation needs a commercial
 licence and the attribution its terms require.
+
+Asset Screener additionally reads daily prices from Massive (Polygon.io)
+on its free plan and short interest from FINRA, which publishes it freely.
+The free price plan carries the same kind of restriction as Finnhub's.
 
 This produces research assistance, not investment advice. It issues no
 recommendation and should not be treated as one.

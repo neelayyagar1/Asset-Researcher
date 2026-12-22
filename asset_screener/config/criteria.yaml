@@ -1,0 +1,987 @@
+# The criteria library.
+#
+# Two sections. `derived` are line items built from filed ones - free cash
+# flow, invested capital, total debt - and exist so a criterion can say
+# `fcf / market_cap` instead of spelling the arithmetic out each time.
+# `criteria` are the things a reader ranks on.
+#
+# Both are written in the formula language (asset_screener/formula.py),
+# the same one the reader's own criteria use. Nothing here is special-cased
+# in code, which is the point: if a built-in can be written in it, so can
+# whatever the reader wants next.
+#
+# A derived item that names itself reads the FILED line under it:
+#     gross_profit: coalesce(gross_profit, revenue - cogs)
+# means "the filed gross profit, or revenue less cost of revenue where the
+# filer does not tag a subtotal".
+#
+# unit:    pct (a fraction, shown as a percentage) | x (a multiple) |
+#          usd | days | score | count | ratio
+# better:  higher | lower | neutral. Neutral criteria can be filtered and
+#          shown but carry no direction until the reader gives them one.
+# not_for: statement models the criterion does not describe. A bank has no
+#          gross margin and its debt is its raw material, so those are
+#          reported as not applicable rather than as a bad number.
+
+derived:
+  gross_profit: coalesce(gross_profit, revenue - cogs)
+  total_liabilities: coalesce(total_liabilities, liabilities_and_equity - total_equity)
+  # Debt is filed several ways, and the wrong reading is worse than none.
+  #
+  # `debt_by_maturity` is one complete statement of the debt, tried in
+  # order of how much of the borrowing each form is known to cover; no
+  # arm adds two tags that can both contain the same loan.
+  # `debt_by_instrument` is the sum of the instrument tags, for filers
+  # that report that way instead - most REITs and many utilities.
+  #
+  # The debt is the LARGER of the two readings. Each is a floor: a
+  # reading can miss borrowings the filer tagged another way, and almost
+  # never invents any. Realty Income is the case this was written on,
+  # twice. Its by-maturity tags catch only its commercial paper, so the
+  # first version reported a REIT with $27bn of notes as levered 0.3
+  # times. The second version preferred the by-maturity reading whenever
+  # it passed the interest-rate check below - and the filer had changed
+  # its interest-expense tag in 2024, so there was no interest figure,
+  # the check passed with nothing to check, and the sliver won again.
+  # Taking the larger reading does not depend on the check at all.
+  debt_by_maturity: >-
+    coalesce(
+      debt_combined,
+      debt_long_incl_current + nz(short_borrowings),
+      debt_long_noncurrent + coalesce(debt_current_all, nz(debt_long_current) + nz(short_borrowings)),
+      debt_current_all,
+      short_borrowings)
+  debt_by_instrument: >-
+    nz(debt_notes) + nz(debt_loans) + nz(debt_credit_lines) + nz(debt_secured)
+    + nz(debt_convertible) + nz(short_borrowings)
+  debt_reported: greatest(nz(debt_by_maturity), debt_by_instrument)
+  # The check that remains. Interest expense over debt is an interest
+  # rate, and a rate above 15% on these balance sheets means even the
+  # larger reading is missing most of the debt; the debt is then UNKNOWN,
+  # which blanks every criterion built on it rather than ranking the
+  # company on a number known to be wrong. Where the filer tags no debt
+  # at all it has none if it also reports no interest expense, and is
+  # unknown if it is paying interest on debt it does not tag.
+  total_debt: >-
+    if_(debt_reported > 0,
+        if_(nz(interest_expense) / debt_reported < 0.15, debt_reported, na()),
+        if_(nz(interest_expense) == 0, 0, na()))
+  cash_and_investments: cash + nz(short_term_investments)
+  net_debt: total_debt - cash_and_investments
+  fcf: operating_cash_flow - capex
+  ebit: coalesce(operating_income, pretax_income + nz(interest_expense))
+  ebitda: ebit + depreciation_amortization
+  # The effective rate where it is sane, the statutory one where it is not.
+  # A loss year or a one-off benefit gives an effective rate that says
+  # nothing about what the business pays.
+  tax_rate: clip(coalesce(income_tax / pos(pretax_income), 0.21), 0, 0.40)
+  nopat: ebit * (1 - tax_rate)
+  invested_capital: total_debt + total_equity - cash_and_investments
+  working_capital: current_assets - current_liabilities
+  # The cover-page count where it agrees with the weighted average, the
+  # balance-sheet count next, the weighted average last. A filer with
+  # several share classes reports the cover count per class, and a single
+  # class's count against the whole company's price is wrong by the other
+  # classes - so a cover count far from the average is not believed.
+  shares_now: >-
+    coalesce(
+      if_(cover_shares / shares_diluted > 0.5 and cover_shares / shares_diluted < 2, cover_shares, na()),
+      if_(shares_outstanding / shares_diluted > 0.5 and shares_outstanding / shares_diluted < 2, shares_outstanding, na()),
+      shares_diluted)
+  market_cap: price * shares_now
+  ev: market_cap + net_debt
+  # Average invested capital, and only where there is enough of it to
+  # divide by. A company whose cash nearly equals its debt plus equity
+  # has invested capital near zero, and a return on nearly nothing is a
+  # very large number that means nothing: Live Nation printed a 306%
+  # five-year ROIC on exactly that. Below 5% of total assets the base is
+  # treated as not measurable rather than as a triumph.
+  avg_invested_capital: >-
+    if_((invested_capital + prev(invested_capital)) / 2 > 0.05 * total_assets,
+        (invested_capital + prev(invested_capital)) / 2, na())
+  roic: nopat / avg_invested_capital
+  roe: net_income / pos((total_equity + prev(total_equity)) / 2)
+  roa: net_income / pos((total_assets + prev(total_assets)) / 2)
+  gross_margin: gross_profit / pos(revenue)
+  operating_margin: ebit / pos(revenue)
+  net_margin: net_income / pos(revenue)
+  fcf_margin: fcf / pos(revenue)
+  asset_turnover: revenue / pos((total_assets + prev(total_assets)) / 2)
+  current_ratio: current_assets / pos(current_liabilities)
+  leverage: total_debt / pos(total_assets)
+  dso: receivables / pos(revenue) * 365
+  dio: inventory / pos(cogs) * 365
+  dpo: payables / pos(cogs) * 365
+  cash_conversion_cycle: dso + dio - dpo
+  accruals: (net_income - operating_cash_flow) / pos((total_assets + prev(total_assets)) / 2)
+  capex_intensity: capex / pos(revenue)
+  net_buybacks: nz(buybacks) - nz(stock_issued)
+  effective_tax_rate: income_tax / pos(pretax_income)
+  book_value_per_share: total_equity / pos(shares_diluted)
+  # Beneish's eight indices. Each compares this year with last, so each is
+  # evaluated in fiscal years. Three are set to 1 (no signal) where the
+  # filer does not tag the inputs, as the published method allows; the
+  # other five are required.
+  m_dsri: (receivables / pos(revenue)) / pos(prev(receivables / pos(revenue)))
+  m_gmi: prev(gross_margin) / pos(gross_margin)
+  m_aqi: coalesce((1 - (current_assets + ppe_net) / pos(total_assets)) / pos(prev(1 - (current_assets + ppe_net) / pos(total_assets))), 1)
+  m_sgi: revenue / pos(prev(revenue))
+  m_depi: coalesce(prev(depreciation_amortization / pos(depreciation_amortization + ppe_net)) / pos(depreciation_amortization / pos(depreciation_amortization + ppe_net)), 1)
+  m_sgai: coalesce((sga_expense / pos(revenue)) / pos(prev(sga_expense / pos(revenue))), 1)
+  m_tata: (net_income - operating_cash_flow) / pos(total_assets)
+  m_lvgi: ((current_liabilities + nz(debt_long_noncurrent)) / pos(total_assets)) / pos(prev((current_liabilities + nz(debt_long_noncurrent)) / pos(total_assets)))
+
+criteria:
+  # ============================================================ VALUATION
+  - id: earnings_yield
+    label: Earnings yield
+    family: Valuation
+    formula: net_income / pos(market_cap)
+    unit: pct
+    better: higher
+    description: Trailing net income over market capitalisation. The inverse of the P/E, and the better one to rank on because a loss is a low yield rather than an undefined multiple.
+  - id: pe
+    label: P/E, trailing
+    family: Valuation
+    formula: market_cap / pos(net_income)
+    unit: x
+    better: lower
+    description: Market capitalisation over trailing net income. Not defined for a company with a loss, which is left out rather than ranked.
+  - id: pe_normalised
+    label: Price to 5-year average earnings
+    family: Valuation
+    formula: market_cap / pos(avg(net_income, 5))
+    unit: x
+    better: lower
+    description: Market capitalisation over the mean of the last five fiscal years' net income, so one unusual year does not set the multiple.
+  - id: peg
+    label: PEG ratio
+    family: Valuation
+    formula: (market_cap / pos(net_income)) / pos(cagr(eps_diluted, 3) * 100)
+    unit: x
+    better: lower
+    description: The trailing P/E divided by three-year EPS growth in percent. Growth here is the filed record, not a forecast - an analyst-estimate PEG needs licensed data.
+  - id: ebit_yield
+    label: EBIT / EV
+    family: Valuation
+    formula: ebit / pos(ev)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Operating profit over enterprise value. Greenblatt's earnings yield - it ignores how the company is financed, so a levered and an unlevered business compare fairly.
+  - id: ev_ebit
+    label: EV / EBIT
+    family: Valuation
+    formula: ev / pos(ebit)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Enterprise value over trailing operating profit.
+  - id: ev_ebitda
+    label: EV / EBITDA
+    family: Valuation
+    formula: ev / pos(ebitda)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Enterprise value over trailing operating profit before depreciation and amortisation.
+  - id: ev_sales
+    label: EV / Sales
+    family: Valuation
+    formula: ev / pos(revenue)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Enterprise value over trailing revenue. The multiple that still exists when there are no earnings.
+  - id: price_to_sales
+    label: Price / Sales
+    family: Valuation
+    formula: market_cap / pos(revenue)
+    unit: x
+    better: lower
+    description: Market capitalisation over trailing revenue.
+  - id: price_to_book
+    label: Price / Book
+    family: Valuation
+    formula: market_cap / pos(total_equity)
+    unit: x
+    better: lower
+    description: Market capitalisation over shareholders' equity. Most meaningful for balance-sheet businesses; buybacks can push book value to nothing for the best companies.
+  - id: price_to_tangible_book
+    label: Price / Tangible book
+    family: Valuation
+    formula: market_cap / pos(total_equity - nz(goodwill) - nz(intangibles))
+    unit: x
+    better: lower
+    description: As price to book, with goodwill and intangibles removed from equity.
+  - id: fcf_yield
+    label: Free cash flow yield
+    family: Valuation
+    formula: fcf / pos(market_cap)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Trailing operating cash flow less capital expenditure, over market capitalisation.
+  - id: ev_fcf
+    label: EV / Free cash flow
+    family: Valuation
+    formula: ev / pos(fcf)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Enterprise value over trailing free cash flow.
+  - id: implied_growth
+    label: Growth the price implies
+    family: Valuation
+    formula: implied_fcf_growth
+    unit: pct
+    better: lower
+    not_for: [financial, reit]
+    description: A ten-year discounted cash flow solved backwards for the annual free cash flow growth today's price requires, at an 8.5% discount rate and 2.5% terminal growth. Both rates are conventions; the figure is comparable across companies because they are the same for all of them.
+  - id: expectations_gap
+    label: Expectations gap
+    family: Valuation
+    formula: implied_fcf_growth - cagr(fcf, 5)
+    unit: pct
+    better: lower
+    not_for: [financial, reit]
+    description: The growth the price implies minus the five-year compound growth of free cash flow as filed. Positive means the price asks for more than the company has delivered; negative means it asks for less.
+
+  # ============================================================== QUALITY
+  - id: roic
+    label: Return on invested capital
+    family: Quality
+    formula: roic
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Trailing after-tax operating profit over average invested capital (debt plus equity, less cash and short-term investments). Not reported where invested capital is under 5% of total assets, because a return on almost nothing is not a return.
+  - id: roic_5y
+    label: ROIC, 5-year average
+    family: Quality
+    formula: avg(roic, 5)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Mean return on invested capital over the last five fiscal years.
+  - id: roic_stability
+    label: ROIC variability, 5 years
+    family: Quality
+    formula: std(roic, 5)
+    unit: pct
+    better: lower
+    not_for: [financial]
+    description: Standard deviation of return on invested capital over five fiscal years. Lower is steadier.
+  - id: incremental_roic
+    label: Incremental ROIC, 5 years
+    family: Quality
+    formula: if_(fy(invested_capital) - fy(invested_capital, 5) > 0.02 * fy(total_assets), (fy(nopat) - fy(nopat, 5)) / (fy(invested_capital) - fy(invested_capital, 5)), na())
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: The change in after-tax operating profit over five years divided by the change in invested capital - what the business earned on the capital it ADDED. Not defined where invested capital shrank or barely moved.
+  - id: cash_roic
+    label: Cash return on invested capital
+    family: Quality
+    formula: fcf / avg_invested_capital
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Trailing free cash flow over average invested capital.
+  - id: roe
+    label: Return on equity
+    family: Quality
+    formula: roe
+    unit: pct
+    better: higher
+    description: Trailing net income over average shareholders' equity. Flattered by leverage; read it beside the balance sheet.
+  - id: roa
+    label: Return on assets
+    family: Quality
+    formula: roa
+    unit: pct
+    better: higher
+    description: Trailing net income over average total assets.
+  - id: gross_profitability
+    label: Gross profitability
+    family: Quality
+    formula: gross_profit / pos(total_assets)
+    unit: pct
+    better: higher
+    not_for: [financial, reit]
+    description: Gross profit over total assets (Novy-Marx). It sits high on the income statement, where there is less room for accounting choice than in net income.
+  - id: gross_margin
+    label: Gross margin
+    family: Quality
+    formula: gross_margin
+    unit: pct
+    better: higher
+    not_for: [financial, reit]
+    description: Trailing gross profit over revenue.
+  - id: gross_margin_stability
+    label: Gross margin variability, 5 years
+    family: Quality
+    formula: std(gross_margin, 5)
+    unit: pct
+    better: lower
+    not_for: [financial, reit]
+    description: Standard deviation of gross margin over five fiscal years. A steady margin is a different signal from a high one.
+  - id: operating_margin
+    label: Operating margin
+    family: Quality
+    formula: operating_margin
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Trailing operating profit over revenue.
+  - id: operating_margin_trend
+    label: Operating margin trend, 5 years
+    family: Quality
+    formula: slope(operating_margin, 5)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: The average change per year in operating margin over five fiscal years, by least squares.
+  - id: net_margin
+    label: Net margin
+    family: Quality
+    formula: net_margin
+    unit: pct
+    better: higher
+    description: Trailing net income over revenue.
+  - id: fcf_margin
+    label: Free cash flow margin
+    family: Quality
+    formula: fcf_margin
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Trailing free cash flow over revenue.
+  - id: fcf_conversion
+    label: Free cash flow conversion
+    family: Quality
+    formula: fcf / pos(net_income)
+    unit: ratio
+    better: higher
+    not_for: [financial]
+    description: Trailing free cash flow over net income. Persistently below one means the earnings are not arriving as cash.
+  - id: asset_turnover
+    label: Asset turnover
+    family: Quality
+    formula: asset_turnover
+    unit: ratio
+    better: higher
+    not_for: [financial]
+    description: Trailing revenue over average total assets.
+  - id: piotroski_f
+    label: Piotroski F-score
+    family: Quality
+    formula: >-
+      if_(fy(total_assets) > 0 and fy(revenue) > 0,
+        b(fy(roa) > 0) + b(fy(operating_cash_flow) > 0) + b(fy(roa) > fy(roa, 1))
+        + b(fy(operating_cash_flow) > fy(net_income)) + b(fy(leverage) < fy(leverage, 1))
+        + b(fy(current_ratio) > fy(current_ratio, 1)) + b(fy(shares_diluted) <= fy(shares_diluted, 1))
+        + b(fy(gross_margin) > fy(gross_margin, 1)) + b(fy(asset_turnover) > fy(asset_turnover, 1)),
+        na())
+    unit: score
+    better: higher
+    not_for: [financial, reit]
+    description: Nine yes-or-no tests of fundamental health on the last two fiscal years - profitability, cash backing, leverage, liquidity, dilution, margin and efficiency. A test whose inputs are not filed counts as not passed.
+  - id: sbc_to_revenue
+    label: Share-based compensation / Revenue
+    family: Quality
+    formula: sbc / pos(revenue)
+    unit: pct
+    better: lower
+    description: Trailing share-based compensation over revenue. A real cost that adjusted earnings routinely leave out.
+  - id: rd_intensity
+    label: R&D / Revenue
+    family: Quality
+    formula: rd_expense / pos(revenue)
+    unit: pct
+    better: neutral
+    description: Trailing research and development expense over revenue. Neither good nor bad on its face.
+
+  # =============================================================== GROWTH
+  - id: revenue_growth
+    label: Revenue growth, trailing
+    family: Growth
+    formula: growth(revenue)
+    unit: pct
+    better: higher
+    description: Trailing twelve months of revenue against the twelve months before.
+  - id: revenue_cagr_3y
+    label: Revenue growth, 3-year
+    family: Growth
+    formula: cagr(revenue, 3)
+    unit: pct
+    better: higher
+    description: Compound annual revenue growth over three fiscal years.
+  - id: revenue_cagr_5y
+    label: Revenue growth, 5-year
+    family: Growth
+    formula: cagr(revenue, 5)
+    unit: pct
+    better: higher
+    description: Compound annual revenue growth over five fiscal years.
+  - id: revenue_cagr_10y
+    label: Revenue growth, 10-year
+    family: Growth
+    formula: cagr(revenue, 10)
+    unit: pct
+    better: higher
+    description: Compound annual revenue growth over ten fiscal years.
+  - id: revenue_growth_stability
+    label: Revenue growth variability, 5 years
+    family: Growth
+    formula: std(growth(revenue), 5)
+    unit: pct
+    better: lower
+    description: Standard deviation of annual revenue growth over five fiscal years. Lower is steadier.
+  - id: revenue_acceleration
+    label: Revenue acceleration
+    family: Growth
+    formula: growth(revenue) - avg(growth(revenue), 3)
+    unit: pct
+    better: higher
+    description: Trailing revenue growth minus its three-year average. Positive means growth is speeding up.
+  - id: eps_growth
+    label: EPS growth, trailing
+    family: Growth
+    formula: growth(eps_diluted)
+    unit: pct
+    better: higher
+    description: Trailing diluted EPS against a year earlier. Not defined from a loss.
+  - id: eps_cagr_5y
+    label: EPS growth, 5-year
+    family: Growth
+    formula: cagr(eps_diluted, 5)
+    unit: pct
+    better: higher
+    description: Compound annual diluted EPS growth over five fiscal years. Per share, so buybacks count.
+  - id: ebit_cagr_5y
+    label: Operating profit growth, 5-year
+    family: Growth
+    formula: cagr(ebit, 5)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Compound annual growth in operating profit over five fiscal years.
+  - id: fcf_cagr_5y
+    label: Free cash flow growth, 5-year
+    family: Growth
+    formula: cagr(fcf, 5)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Compound annual growth in free cash flow over five fiscal years.
+  - id: book_value_growth_5y
+    label: Book value per share growth, 5-year
+    family: Growth
+    formula: cagr(book_value_per_share, 5)
+    unit: pct
+    better: higher
+    description: Compound annual growth in equity per diluted share over five fiscal years.
+  - id: reinvestment_rate
+    label: Reinvestment rate
+    family: Growth
+    formula: fy(chg(invested_capital)) / pos(fy(nopat))
+    unit: pct
+    better: neutral
+    not_for: [financial]
+    description: The increase in invested capital over the last fiscal year as a share of after-tax operating profit - how much of what it earned the business put back.
+  - id: compounding_rate
+    label: Reinvestment x ROIC
+    family: Growth
+    formula: avg(roic, 3) * clip(fy(chg(invested_capital)) / pos(fy(nopat)), 0, 1)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Three-year average ROIC times the share of profit reinvested (held between 0 and 100%). The arithmetic behind a compounder - how much goes back in, times what it earns there.
+
+  # ====================================================== CAPITAL RETURNS
+  - id: dividend_yield
+    label: Dividend yield
+    family: Capital returns
+    formula: nz(dividends_paid) / pos(market_cap)
+    unit: pct
+    better: higher
+    description: Trailing cash dividends paid over market capitalisation.
+  - id: buyback_yield
+    label: Net buyback yield
+    family: Capital returns
+    formula: net_buybacks / pos(market_cap)
+    unit: pct
+    better: higher
+    description: Trailing repurchases less proceeds from share issuance, over market capitalisation. Net, because a company can announce buybacks while its share count rises.
+  - id: shareholder_yield
+    label: Shareholder yield
+    family: Capital returns
+    formula: (nz(dividends_paid) + net_buybacks) / pos(market_cap)
+    unit: pct
+    better: higher
+    description: Dividends plus net buybacks, over market capitalisation.
+  - id: share_count_change
+    label: Share count change, 1 year
+    family: Capital returns
+    formula: growth(shares_diluted)
+    unit: pct
+    better: lower
+    description: The latest quarter's diluted share count against a year earlier. Negative is a shrinking count.
+  - id: share_count_cagr_5y
+    label: Share count change, 5-year
+    family: Capital returns
+    formula: cagr(shares_diluted, 5)
+    unit: pct
+    better: lower
+    description: Compound annual change in diluted shares over five fiscal years. Dilution, stated plainly.
+  - id: dilution_despite_buybacks
+    label: Buying back while diluting
+    family: Capital returns
+    formula: b(nz(buybacks) > 0 and growth(shares_diluted) > 0)
+    unit: score
+    better: lower
+    description: 1 where the company repurchased shares over the trailing year and the share count still rose - the buyback was absorbed by issuance.
+  - id: payout_ratio
+    label: Dividend payout ratio
+    family: Capital returns
+    formula: dividends_paid / pos(net_income)
+    unit: pct
+    better: neutral
+    description: Trailing dividends paid over net income.
+  - id: dividend_cover
+    label: Dividend cover by free cash flow
+    family: Capital returns
+    formula: fcf / pos(dividends_paid)
+    unit: x
+    better: higher
+    not_for: [financial]
+    description: Trailing free cash flow over dividends paid. Below one, the dividend is not being paid out of cash the business generated.
+  - id: dividend_growth_5y
+    label: Dividend growth, 5-year
+    family: Capital returns
+    formula: cagr(dps, 5)
+    unit: pct
+    better: higher
+    description: Compound annual growth in dividends per share over five fiscal years.
+  - id: dividend_increases_10y
+    label: Dividend increases, last 10 years
+    family: Capital returns
+    formula: count(dps > prev(dps), 10)
+    unit: count
+    better: higher
+    description: In how many of the last ten fiscal years dividends per share rose.
+  - id: capex_intensity
+    label: Capital expenditure / Revenue
+    family: Capital returns
+    formula: capex_intensity
+    unit: pct
+    better: neutral
+    description: Trailing capital expenditure over revenue.
+  - id: capex_vs_history
+    label: Capex intensity vs 5-year average
+    family: Capital returns
+    formula: capex_intensity / pos(avg(capex_intensity, 5))
+    unit: ratio
+    better: neutral
+    description: Trailing capex intensity over its own five-year average. Above one, spending is running ahead of its record.
+  - id: capex_to_depreciation
+    label: Capex / Depreciation
+    family: Capital returns
+    formula: capex / pos(depreciation_amortization)
+    unit: ratio
+    better: neutral
+    description: Trailing capital expenditure over depreciation and amortisation. Well below one for long suggests under-investment; well above, expansion.
+  - id: acquisition_share
+    label: Acquisitions, share of capital deployed (5y)
+    family: Capital returns
+    formula: total(nz(acquisitions), 5) / pos(total(nz(acquisitions), 5) + total(capex, 5) + total(nz(buybacks), 5) + total(nz(dividends_paid), 5))
+    unit: pct
+    better: neutral
+    description: Cash paid for acquisitions over five fiscal years as a share of everything deployed - acquisitions, capex, buybacks and dividends. A serial acquirer reads differently from an organic grower.
+  - id: goodwill_to_assets
+    label: Goodwill / Assets
+    family: Capital returns
+    formula: nz(goodwill) / pos(total_assets)
+    unit: pct
+    better: lower
+    description: Goodwill over total assets - how much of the balance sheet is prices paid above book for acquisitions.
+  - id: goodwill_impairments_5y
+    label: Goodwill written off, 5 years
+    family: Capital returns
+    formula: total(nz(goodwill_impairment), 5) / pos(total_assets)
+    unit: pct
+    better: lower
+    description: Goodwill impairments over five fiscal years, as a share of today's total assets. A write-down is management saying it overpaid.
+
+  # ======================================================== BALANCE SHEET
+  - id: net_debt_to_ebitda
+    label: Net debt / EBITDA
+    family: Balance sheet
+    formula: net_debt / pos(ebitda)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Debt less cash and short-term investments, over trailing EBITDA. Negative for a company with net cash.
+  - id: interest_coverage
+    label: Interest coverage
+    family: Balance sheet
+    formula: ebit / pos(interest_expense)
+    unit: x
+    better: higher
+    not_for: [financial]
+    description: Trailing operating profit over interest expense. Not defined for a company that reports no interest expense.
+  - id: debt_to_equity
+    label: Debt / Equity
+    family: Balance sheet
+    formula: total_debt / pos(total_equity)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Total debt over shareholders' equity.
+  - id: debt_to_assets
+    label: Debt / Assets
+    family: Balance sheet
+    formula: leverage
+    unit: pct
+    better: lower
+    not_for: [financial]
+    description: Total debt over total assets.
+  - id: net_cash_to_market_cap
+    label: Net cash / Market cap
+    family: Balance sheet
+    formula: (cash_and_investments - total_debt) / pos(market_cap)
+    unit: pct
+    better: higher
+    not_for: [financial]
+    description: Cash and short-term investments less debt, over market capitalisation. Negative for a net borrower.
+  - id: current_ratio
+    label: Current ratio
+    family: Balance sheet
+    formula: current_ratio
+    unit: x
+    better: higher
+    not_for: [financial, reit]
+    description: Current assets over current liabilities.
+  - id: quick_ratio
+    label: Quick ratio
+    family: Balance sheet
+    formula: (cash_and_investments + nz(receivables)) / pos(current_liabilities)
+    unit: x
+    better: higher
+    not_for: [financial, reit]
+    description: Cash, short-term investments and receivables over current liabilities.
+  - id: equity_to_assets
+    label: Equity / Assets
+    family: Balance sheet
+    formula: total_equity / pos(total_assets)
+    unit: pct
+    better: higher
+    description: Shareholders' equity over total assets. The one leverage measure that also describes a bank.
+  - id: altman_z
+    label: Altman Z-score
+    family: Balance sheet
+    formula: >-
+      1.2 * working_capital / pos(total_assets) + 1.4 * retained_earnings / pos(total_assets)
+      + 3.3 * ebit / pos(total_assets) + 0.6 * market_cap / pos(total_liabilities)
+      + 1.0 * revenue / pos(total_assets)
+    unit: score
+    better: higher
+    not_for: [financial, reit]
+    description: Altman's bankruptcy-risk score for public manufacturers. Above about 3 is conventionally safe and below 1.8 distressed. It was fitted on industrial companies and is not reported for banks or REITs.
+
+  # ===================================================== ACCOUNTING FLAGS
+  - id: dso
+    label: Days sales outstanding
+    family: Accounting flags
+    formula: dso
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Receivables over trailing revenue, in days. How long customers take to pay.
+  - id: dso_change
+    label: DSO change, 1 year
+    family: Accounting flags
+    formula: chg(dso)
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Days sales outstanding now against a year earlier. Rising DSO is the classic sign of revenue booked ahead of cash.
+  - id: receivables_vs_revenue
+    label: Receivables growth minus revenue growth
+    family: Accounting flags
+    formula: growth(receivables) - growth(revenue)
+    unit: pct
+    better: lower
+    not_for: [financial, reit]
+    description: The cleanest statement of the DSO signal - receivables growing faster than the sales that are meant to produce them.
+  - id: dio
+    label: Days inventory outstanding
+    family: Accounting flags
+    formula: dio
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Inventory over trailing cost of revenue, in days.
+  - id: dio_change
+    label: Inventory days change, 1 year
+    family: Accounting flags
+    formula: chg(dio)
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Inventory days now against a year earlier. Rising means product is not selling as fast as it is being made.
+  - id: inventory_vs_cogs
+    label: Inventory growth minus cost growth
+    family: Accounting flags
+    formula: growth(inventory) - growth(cogs)
+    unit: pct
+    better: lower
+    not_for: [financial, reit]
+    description: Inventory growing faster than the cost of what was sold.
+  - id: dpo_change
+    label: Payables days change, 1 year
+    family: Accounting flags
+    formula: chg(dpo)
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Days payable now against a year earlier. Paying suppliers later lifts operating cash flow without the business improving.
+  - id: cash_conversion_cycle
+    label: Cash conversion cycle
+    family: Accounting flags
+    formula: cash_conversion_cycle
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: Days sales outstanding plus inventory days, less days payable.
+  - id: ccc_change
+    label: Cash conversion cycle change, 1 year
+    family: Accounting flags
+    formula: chg(cash_conversion_cycle)
+    unit: days
+    better: lower
+    not_for: [financial, reit]
+    description: The cash conversion cycle now against a year earlier.
+  - id: deferred_revenue_growth
+    label: Deferred revenue growth
+    family: Accounting flags
+    formula: growth(deferred_revenue)
+    unit: pct
+    better: higher
+    not_for: [financial, reit]
+    description: Current deferred revenue against a year earlier. A fall often shows in bookings before it shows in revenue.
+  - id: accruals
+    label: Accruals / Assets
+    family: Accounting flags
+    formula: accruals
+    unit: pct
+    better: lower
+    not_for: [financial]
+    description: Trailing net income less operating cash flow, over average total assets (Sloan). The wider the gap between reported profit and cash, the worse later returns have tended to be.
+  - id: cash_backing
+    label: Operating cash flow / Net income
+    family: Accounting flags
+    formula: operating_cash_flow / pos(net_income)
+    unit: ratio
+    better: higher
+    not_for: [financial]
+    description: Trailing operating cash flow over net income.
+  - id: cash_backing_trend
+    label: Cash backing trend, 5 years
+    family: Accounting flags
+    formula: slope(operating_cash_flow / pos(net_income), 5)
+    unit: ratio
+    better: higher
+    not_for: [financial]
+    description: The average change per year in operating cash flow over net income, across five fiscal years.
+  - id: beneish_m
+    label: Beneish M-score
+    family: Accounting flags
+    formula: >-
+      fy(-4.84 + 0.92 * m_dsri + 0.528 * m_gmi + 0.404 * m_aqi + 0.892 * m_sgi
+      + 0.115 * m_depi - 0.172 * m_sgai + 4.679 * m_tata - 0.327 * m_lvgi)
+    unit: score
+    better: lower
+    not_for: [financial, reit]
+    description: Beneish's eight-ratio model of earnings manipulation, on the last two fiscal years. Above about -1.78 is the conventional flag. It is a statistical fingerprint, not an accusation.
+  - id: tax_rate_gap
+    label: Tax rate departure from own history
+    family: Accounting flags
+    formula: abs(effective_tax_rate - avg(effective_tax_rate, 5))
+    unit: pct
+    better: lower
+    description: How far the trailing effective tax rate sits from its five-year average, in either direction.
+  - id: sbc_to_fcf
+    label: Share-based compensation / Free cash flow
+    family: Accounting flags
+    formula: sbc / pos(fcf)
+    unit: pct
+    better: lower
+    not_for: [financial]
+    description: Trailing share-based compensation over free cash flow. How much of the cash flow exists because staff were paid in shares.
+  - id: intangibles_to_assets
+    label: Goodwill and intangibles / Assets
+    family: Accounting flags
+    formula: (nz(goodwill) + nz(intangibles)) / pos(total_assets)
+    unit: pct
+    better: lower
+    description: Goodwill and other intangibles over total assets.
+  - id: late_filings
+    label: Late-filing notices, 3 years
+    family: Accounting flags
+    formula: late_filings_3y
+    unit: count
+    better: lower
+    description: How many times in three years the company told the SEC it could not file a 10-K or 10-Q on time (Form NT). Not reported where the SEC's index does not reach back three years.
+  - id: restatement_notices
+    label: Non-reliance notices, 3 years
+    family: Accounting flags
+    formula: restatement_notices_3y
+    unit: count
+    better: lower
+    description: 8-K Item 4.02 filings in three years - the company saying previously issued financial statements should no longer be relied on.
+  - id: auditor_changes
+    label: Auditor changes, 3 years
+    family: Accounting flags
+    formula: auditor_changes_3y
+    unit: count
+    better: lower
+    description: 8-K Item 4.01 filings in three years - a change in the company's certifying accountant.
+  - id: officer_departures
+    label: Officer and director changes, 1 year
+    family: Accounting flags
+    formula: officer_changes_1y
+    unit: count
+    better: neutral
+    description: 8-K Item 5.02 filings in a year - departures, appointments and compensation arrangements of directors and principal officers. Most are routine; a cluster is worth reading.
+  - id: impairment_notices
+    label: Material impairment notices, 3 years
+    family: Accounting flags
+    formula: impairment_notices_3y
+    unit: count
+    better: lower
+    description: 8-K Item 2.06 filings in three years - a material impairment announced outside the regular reports.
+
+  # =============================================================== MARKET
+  - id: market_cap
+    label: Market capitalisation
+    family: Market
+    formula: market_cap
+    unit: usd
+    better: neutral
+    description: The quoted price times the latest filed share count.
+  - id: momentum_12_1
+    label: Momentum, 12 months less the last
+    family: Market
+    formula: mom_12_1
+    unit: pct
+    better: higher
+    description: The price return from twelve months ago to one month ago. The last month is left out because it tends to reverse.
+  - id: return_1m
+    label: Return, 1 month
+    family: Market
+    formula: ret_1m
+    unit: pct
+    better: neutral
+    description: Price return over the last 21 trading days.
+  - id: return_3m
+    label: Return, 3 months
+    family: Market
+    formula: ret_3m
+    unit: pct
+    better: higher
+    description: Price return over the last 63 trading days.
+  - id: return_6m
+    label: Return, 6 months
+    family: Market
+    formula: ret_6m
+    unit: pct
+    better: higher
+    description: Price return over the last 126 trading days.
+  - id: return_12m
+    label: Return, 12 months
+    family: Market
+    formula: ret_12m
+    unit: pct
+    better: higher
+    description: Price return over the last 252 trading days.
+  - id: volatility
+    label: Volatility, 1 year
+    family: Market
+    formula: vol_1y
+    unit: pct
+    better: lower
+    description: Standard deviation of daily returns over a year, annualised.
+  - id: beta
+    label: Beta
+    family: Market
+    formula: beta_universe
+    unit: ratio
+    better: neutral
+    description: Sensitivity of the stock's daily returns to the equal-weighted return of the universe, over the available history. Against the universe rather than an index, so it needs no extra data.
+  - id: from_52w_high
+    label: Distance from 52-week high
+    family: Market
+    formula: pct_from_high
+    unit: pct
+    better: higher
+    description: The latest close against the highest close in a year. Zero is at the high.
+  - id: max_drawdown
+    label: Largest drawdown, 1 year
+    family: Market
+    formula: max_drawdown_1y
+    unit: pct
+    better: higher
+    description: The deepest peak-to-trough fall in the closing price over a year.
+  - id: short_interest
+    label: Short interest / Shares
+    family: Market
+    formula: short_shares / pos(shares_now)
+    unit: pct
+    better: neutral
+    description: Shares sold short at the latest FINRA settlement date, over shares outstanding.
+  - id: days_to_cover
+    label: Days to cover
+    family: Market
+    formula: days_to_cover
+    unit: days
+    better: neutral
+    description: Shares sold short over average daily volume, as FINRA reports it.
+  - id: short_interest_change
+    label: Short interest change
+    family: Market
+    formula: short_shares_change
+    unit: pct
+    better: neutral
+    description: Shares sold short at the latest settlement date against the one before.
+
+  # ============================================================= INSIDERS
+  - id: insider_net_buying
+    label: Insider net buying / Market cap
+    family: Insiders
+    formula: insider_net_value_12m / pos(market_cap)
+    unit: pct
+    better: higher
+    description: Open-market purchases less open-market sales by officers and directors over twelve months, over market capitalisation. Option exercises, grants and tax withholding are not purchases and are left out.
+  - id: insider_buyers
+    label: Insiders buying, 12 months
+    family: Insiders
+    formula: insider_buyers_12m
+    unit: count
+    better: higher
+    description: How many different officers and directors bought shares on the open market in twelve months.
+  - id: insider_cluster
+    label: Insider cluster buying, 3 months
+    family: Insiders
+    formula: insider_buyers_3m
+    unit: count
+    better: higher
+    description: How many different insiders bought on the open market in the last three months. Several buying together is the strongest form of the signal.
+  - id: insider_conviction
+    label: Insider conviction
+    family: Insiders
+    formula: insider_conviction
+    unit: score
+    better: higher
+    description: Open-market purchases over twelve months, each weighted by who bought (chief executive and finance chief most), by how much it added to what they already held, and by whether it was discretionary rather than under a scheduled plan.

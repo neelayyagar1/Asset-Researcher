@@ -1,0 +1,92 @@
+# SIC code -> the sector a company is ranked against.
+#
+# This is OUR grouping, derived from the industry code on the filer's own
+# SEC record. It is not GICS and must never be labelled as GICS: that
+# classification is licensed, and the names below are deliberately plain
+# descriptions rather than its vocabulary. What makes this one defensible
+# is that every assignment traces to a public fact about the filer (its
+# SIC code) through a table anyone can read, plus a short list of named
+# exceptions where the SIC code is technically right and practically
+# useless - Visa is filed under "business services".
+#
+# Ranges are inclusive. FIRST MATCH WINS, so a narrow range must sit above
+# any broader one that contains it.
+
+ranges:
+  # Narrow exceptions first.
+  - [6798, 6798, Real Estate]
+  - [6324, 6324, Health Care]          # hospital and medical service plans
+  - [6500, 6599, Real Estate]
+  - [2830, 2836, Health Care]          # pharmaceuticals, biologicals
+  - [3841, 3851, Health Care]          # medical instruments and supplies
+  - [8000, 8099, Health Care]
+  - [8731, 8734, Health Care]          # commercial research laboratories
+  - [5047, 5047, Health Care]
+  - [5122, 5122, Health Care]
+  - [2840, 2844, Consumer Staples]     # soap, cleaners, cosmetics
+  - [3570, 3579, Technology]           # computers and office equipment
+  - [3660, 3679, Technology]           # communications gear, semiconductors
+  - [3825, 3829, Technology]           # measuring and test instruments
+  - [7370, 7379, Technology]           # software and computer services
+  - [3711, 3716, Consumer Discretionary]   # motor vehicles and parts
+  - [1531, 1531, Consumer Discretionary]   # homebuilders
+  - [3630, 3659, Consumer Discretionary]   # appliances, audio and video
+  - [5912, 5912, Consumer Staples]     # drug stores
+  - [5331, 5331, Consumer Staples]     # variety stores
+  - [5399, 5399, Consumer Staples]     # general merchandise, warehouse clubs
+  - [5140, 5149, Consumer Staples]     # grocery wholesale
+  - [5400, 5499, Consumer Staples]     # food stores
+  - [7310, 7319, Communications]       # advertising
+  - [7810, 7849, Communications]       # film and video
+  - [4950, 4959, Industrials]          # waste management
+  - [4610, 4619, Energy]               # pipelines
+
+  # Broad bands.
+  - [100, 999, Consumer Staples]       # agriculture
+  - [1000, 1099, Materials]            # metal mining
+  - [1200, 1399, Energy]               # coal, oil and gas
+  - [1400, 1499, Materials]
+  - [1500, 1799, Industrials]          # construction
+  - [2000, 2199, Consumer Staples]     # food, beverages, tobacco
+  - [2200, 2599, Consumer Discretionary]   # textiles, apparel, furniture
+  - [2600, 2699, Materials]            # paper
+  - [2700, 2799, Communications]       # publishing
+  - [2800, 2899, Materials]            # chemicals
+  - [2900, 2999, Energy]               # petroleum refining
+  - [3000, 3399, Materials]            # rubber, plastics, glass, metals
+  - [3400, 3569, Industrials]          # fabricated metal, machinery
+  - [3580, 3629, Industrials]
+  - [3680, 3699, Technology]
+  - [3700, 3799, Industrials]          # aircraft, rail, ships, defence
+  - [3800, 3824, Industrials]
+  - [3860, 3899, Technology]
+  - [3900, 3999, Consumer Discretionary]
+  - [4000, 4799, Industrials]          # transport
+  - [4800, 4899, Communications]       # telephone, cable, broadcasting
+  - [4900, 4999, Utilities]
+  - [5000, 5199, Industrials]          # wholesale distribution
+  - [5200, 5999, Consumer Discretionary]   # retail and restaurants
+  - [6000, 6499, Financials]
+  - [6700, 6799, Financials]
+  - [7000, 7299, Consumer Discretionary]   # hotels, personal services
+  - [7300, 7399, Industrials]          # business services
+  - [7500, 7999, Consumer Discretionary]
+  - [8100, 8999, Industrials]          # professional services
+
+default: Other
+
+# Where the SIC code is right on paper and wrong for comparison. Each is a
+# judgement and is listed rather than buried so a reader can disagree.
+overrides:
+  V: Financials        # card networks, filed as business services
+  MA: Financials
+  PYPL: Financials
+  FI: Financials
+  FIS: Financials
+  GPN: Financials
+  GOOGL: Communications    # filed as computer services
+  GOOG: Communications
+  META: Communications
+  AMZN: Consumer Discretionary
+  TSLA: Consumer Discretionary
+  BRK-B: Financials

@@ -1,0 +1,372 @@
+"""Computes every criterion for every company: the panel.
+
+The panel is a table - companies down, criteria across - and it is the
+only thing the scoring and the screens read. Building it is the slow
+step (a few seconds for five hundred companies) and it is done once per
+data build, not once per click: a reader changing a weight re-ranks the
+panel, which is arithmetic on numbers already computed.
+
+Three kinds of cell, and the difference is kept:
+
+  a number          the criterion was computed
+  missing           an input was not filed, or the ratio is undefined
+  not applicable    the criterion does not describe this kind of company
+
+A bank's missing gross margin is the third kind, not the second. The
+second is a gap in the data; the third is a fact about banks. Coverage
+figures count them differently and the screens say which is which.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import ChainMap
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from asset_researcher.quant.valuation import (
+    NO_ENTERPRISE_DCF, DcfInputs, implied_expectations,
+)
+from asset_screener.concepts import load_concepts
+from asset_screener.formula import FormulaError, Scope
+from asset_screener.fundamentals import Fundamentals, resolve
+from asset_screener.library import SCALARS, Criterion, Library
+from asset_screener.store import CompanyRow, FilingRow, Store
+
+# The conventions the reverse solve holds fixed. The same for every
+# company, which is what makes the result comparable across them, and
+# the same as Asset Researcher's so the two products cannot disagree
+# about one company.
+DISCOUNT_RATE = 0.085
+TERMINAL_GROWTH = 0.025
+FORECAST_YEARS = 10
+_UNLEVERING_TAX_RATE = 0.21
+
+
+@dataclass
+class CompanyView:
+    company: CompanyRow
+    fundamentals: Fundamentals
+    scope: Scope
+    scalars: dict[str, float | None]
+
+    def lookup(self, name: str, mode: str, offset: int) -> float | None:
+        if mode == "fy":
+            return self.fundamentals.annual(name, offset)
+        return self.fundamentals.current(name, offset)
+
+
+@dataclass
+class Panel:
+    as_of: str
+    companies: list[CompanyRow] = field(default_factory=list)
+    views: dict[str, CompanyView] = field(default_factory=dict)
+    # criterion id -> ticker -> value (None where missing)
+    values: dict[str, dict[str, float | None]] = field(default_factory=dict)
+    # criterion id -> tickers the criterion does not apply to
+    not_applicable: dict[str, set[str]] = field(default_factory=dict)
+    criteria: dict[str, Criterion] = field(default_factory=dict)
+    # Which optional data is loaded: prices, short interest, insiders.
+    loaded: dict[str, bool] = field(default_factory=dict)
+    # The named formulas every scope reads: derived items and criteria.
+    definitions: dict[str, ast.Expression] = field(default_factory=dict)
+
+    def tickers(self) -> list[str]:
+        return [c.ticker for c in self.companies]
+
+    def company(self, ticker: str) -> CompanyRow | None:
+        for company in self.companies:
+            if company.ticker == ticker:
+                return company
+        return None
+
+    def coverage(self, criterion_id: str) -> tuple[int, int]:
+        """(companies with a value, companies it applies to)."""
+        values = self.values.get(criterion_id, {})
+        skipped = self.not_applicable.get(criterion_id, set())
+        applicable = [t for t in values if t not in skipped]
+        return sum(1 for t in applicable if values[t] is not None), len(applicable)
+
+    def add_criterion(self, criterion: Criterion) -> None:
+        """Evaluate one criterion over every company. Used at build."""
+        values: dict[str, float | None] = {}
+        skipped: set[str] = set()
+        for ticker, view in self.views.items():
+            if not criterion.applies_to(view.company.statement_model):
+                skipped.add(ticker)
+                values[ticker] = None
+                continue
+            values[ticker] = view.scope.evaluate(criterion.tree)
+        self.values[criterion.id] = values
+        self.not_applicable[criterion.id] = skipped
+        self.criteria[criterion.id] = criterion
+
+
+class SessionPanel:
+    """One visitor's view of the panel: the library plus their own.
+
+    The panel is built once and shared by everyone using the app. A
+    reader's own criteria must not be: a formula one visitor writes, and
+    above all a file one visitor uploads, has no business appearing in
+    another visitor's session. So their additions live here, layered
+    over the shared panel and never written into it.
+
+    It reads exactly like a Panel - `values`, `criteria`,
+    `not_applicable`, `companies` - so scoring cannot tell the two
+    apart, and has no way to write to the shared one by mistake.
+    """
+
+    def __init__(self, base: Panel) -> None:
+        self.base = base
+        self.as_of = base.as_of
+        self.companies = base.companies
+        self.views = base.views
+        self.loaded = base.loaded
+        self._own_values: dict[str, dict[str, float | None]] = {}
+        self._own_criteria: dict[str, Criterion] = {}
+        self._own_skipped: dict[str, set[str]] = {}
+        self._columns: dict[str, dict[str, float | None]] = {}
+        self._definitions: dict[str, ast.Expression] = {}
+        self._scopes: dict[str, Scope] = {}
+        self.values = ChainMap(self._own_values, base.values)
+        self.criteria = ChainMap(self._own_criteria, base.criteria)
+        self.not_applicable = ChainMap(self._own_skipped, base.not_applicable)
+
+    def tickers(self) -> list[str]:
+        return self.base.tickers()
+
+    def company(self, ticker: str) -> CompanyRow | None:
+        return self.base.company(ticker)
+
+    def coverage(self, criterion_id: str) -> tuple[int, int]:
+        values = self.values.get(criterion_id, {})
+        skipped = self.not_applicable.get(criterion_id, set())
+        applicable = [t for t in values if t not in skipped]
+        return sum(1 for t in applicable if values[t] is not None), len(applicable)
+
+    def own_ids(self) -> list[str]:
+        return list(self._own_criteria)
+
+    def known_names(self) -> set[str]:
+        """Every name a formula written in this session may read."""
+        from asset_screener.library import known_names
+
+        return (
+            known_names(self.base.definitions)
+            | set(self.base.criteria) | set(self._own_criteria)
+        )
+
+    def scope_for(self, ticker: str) -> Scope:
+        """This session's evaluator for one company.
+
+        The view reads through this and never through the shared
+        panel's own scopes. An evaluator keeps a stack while it walks a
+        formula, the app serves each visitor on its own thread, and two
+        visitors opening the same company at once would interleave on a
+        shared stack - one of them getting "circular definition" for a
+        formula that is not circular. A session's scopes are touched by
+        that session alone.
+        """
+        scope = self._scopes.get(ticker)
+        if scope is None:
+            view = self.views[ticker]
+            own = {cid: column.get(ticker) for cid, column in self._columns.items()}
+            scope = Scope(
+                view.lookup,
+                frozenset(load_concepts()),
+                ChainMap(own, view.scalars),
+                ChainMap(self._definitions, self.base.definitions),
+            )
+            self._scopes[ticker] = scope
+        return scope
+
+    def add_formula(self, criterion: Criterion) -> None:
+        """A criterion the reader wrote. Raises FormulaError if it
+        cannot be evaluated - a circular definition, say - and leaves
+        the session unchanged."""
+        if criterion.id in self.base.criteria or criterion.id in self.base.definitions:
+            raise FormulaError(
+                f"'{criterion.id}' is already the name of a library "
+                f"item. Choose another."
+            )
+        values: dict[str, float | None] = {}
+        skipped: set[str] = set()
+        previous = self._definitions.get(criterion.id)
+        self._definitions[criterion.id] = criterion.tree
+        self._scopes.clear()
+        try:
+            for ticker, view in self.views.items():
+                if not criterion.applies_to(view.company.statement_model):
+                    skipped.add(ticker)
+                    values[ticker] = None
+                    continue
+                values[ticker] = self.scope_for(ticker).evaluate(criterion.tree)
+        except FormulaError:
+            if previous is None:
+                self._definitions.pop(criterion.id, None)
+            else:
+                self._definitions[criterion.id] = previous
+            self._scopes.clear()
+            raise
+        self._own_values[criterion.id] = values
+        self._own_skipped[criterion.id] = skipped
+        self._own_criteria[criterion.id] = criterion
+
+    def add_column(self, criterion: Criterion, column: dict[str, float]) -> None:
+        """The reader's own data: one value per ticker, as a criterion."""
+        if criterion.id in self.base.criteria or criterion.id in self.base.definitions:
+            raise FormulaError(
+                f"'{criterion.id}' is already the name of a library "
+                f"item. Rename the column."
+            )
+        cleaned = {t: column.get(t) for t in self.views}
+        self._columns[criterion.id] = cleaned
+        self._own_values[criterion.id] = cleaned
+        self._own_skipped[criterion.id] = set()
+        self._own_criteria[criterion.id] = criterion
+        self._scopes.clear()
+
+    def remove(self, criterion_id: str) -> None:
+        for held in (
+            self._own_values, self._own_criteria, self._own_skipped,
+            self._columns, self._definitions,
+        ):
+            held.pop(criterion_id, None)
+        self._scopes.clear()
+
+
+def _event_counts(
+    filings: list[FilingRow], reaches_back_to: str, today: date
+) -> dict[str, float | None]:
+    """Counts of disclosure events, or None where the index is too short.
+
+    The SEC's index holds about the last thousand filings. For a filer
+    whose thousand filings span four months, "no late filings in three
+    years" is not something the index can say, and reporting zero would
+    be a clean record invented from an absence.
+    """
+    three_years = (today - timedelta(days=3 * 365)).isoformat()
+    one_year = (today - timedelta(days=365)).isoformat()
+    covers_three = bool(reaches_back_to) and reaches_back_to <= three_years
+    covers_one = bool(reaches_back_to) and reaches_back_to <= one_year
+
+    def items(filing: FilingRow) -> set[str]:
+        return {item.strip() for item in filing.items.split(",") if item.strip()}
+
+    def count_item(item: str, since: str) -> float:
+        return float(sum(
+            1 for f in filings
+            if f.form.startswith("8-K") and f.filed >= since and item in items(f)
+        ))
+
+    late = float(sum(
+        1 for f in filings
+        if f.form in ("NT 10-K", "NT 10-Q") and f.filed >= three_years
+    ))
+    return {
+        "late_filings_3y": late if covers_three else None,
+        "restatement_notices_3y": count_item("4.02", three_years) if covers_three else None,
+        "auditor_changes_3y": count_item("4.01", three_years) if covers_three else None,
+        "impairment_notices_3y": count_item("2.06", three_years) if covers_three else None,
+        "officer_changes_1y": count_item("5.02", one_year) if covers_one else None,
+    }
+
+
+def _implied_growth(scope: Scope, statement_model: str) -> float | None:
+    """The free cash flow growth today's price requires.
+
+    Asset Researcher's reverse solve, on a base built the way that
+    product builds it: the mean of the last three fiscal years' free
+    cash flow, unlevered by adding back after-tax interest.
+    """
+    if statement_model in NO_ENTERPRISE_DCF:
+        return None
+    try:
+        history = [scope.value("fcf", "fy", back) for back in range(3)]
+        interest = scope.value("interest_expense", "fy", 0)
+        net_debt = scope.value("net_debt")
+        shares = scope.value("shares_now")
+        price = scope.value("price")
+    except FormulaError:
+        return None
+    filed = [v for v in history if v is not None]
+    if len(filed) < 2 or net_debt is None or not shares or not price:
+        return None
+    base = sum(filed) / len(filed)
+    if interest and interest > 0:
+        base += interest * (1 - _UNLEVERING_TAX_RATE)
+    if base <= 0:
+        return None
+    inputs = DcfInputs(
+        base_fcf=base, fcf_growth=0.03, discount_rate=DISCOUNT_RATE,
+        terminal_growth=TERMINAL_GROWTH, forecast_years=FORECAST_YEARS,
+        net_debt=net_debt, shares_outstanding=shares,
+    )
+    try:
+        return implied_expectations(inputs, price).implied_growth
+    except ValueError:
+        return None
+
+
+def build_panel(
+    store: Store,
+    library: Library,
+    as_of: str | None = None,
+) -> Panel:
+    """Every library criterion for every company in the store."""
+    from asset_screener import market
+    from asset_screener.insiders import insider_scalars
+
+    concepts = load_concepts()
+    raw_names = frozenset(concepts)
+    today = date.fromisoformat(as_of) if as_of else date.today()
+    panel = Panel(as_of=today.isoformat())
+    panel.companies = store.companies()
+    quotes = store.quotes()
+    price_scalars = market.price_scalars(store, [c.ticker for c in panel.companies])
+    short_scalars = market.short_scalars(store, [c.ticker for c in panel.companies])
+    panel.loaded = {
+        "quotes": bool(quotes),
+        "prices": bool(price_scalars),
+        "short_interest": bool(short_scalars),
+        "insiders": False,
+    }
+    definitions: dict[str, ast.Expression] = {
+        c.id: c.tree for c in library.criteria if c.id not in library.derived
+    }
+    definitions.update(library.derived)
+    panel.definitions = definitions
+
+    for company in panel.companies:
+        fundamentals = resolve(
+            store.facts(company.cik, as_of), concepts, company.fiscal_year_end
+        )
+        scalars: dict[str, float | None] = {name: None for name in SCALARS}
+        quote = quotes.get(company.ticker)
+        if quote is not None:
+            scalars["price"] = quote[0]
+        scalars.update(_event_counts(
+            store.filings(company.cik, as_of),
+            store.get_meta(f"filings_from:{company.cik}"),
+            today,
+        ))
+        scalars.update(price_scalars.get(company.ticker, {}))
+        scalars.update(short_scalars.get(company.ticker, {}))
+        insiders = insider_scalars(store, company.cik, today)
+        if insiders:
+            panel.loaded["insiders"] = True
+            scalars.update(insiders)
+
+        view = CompanyView(
+            company=company, fundamentals=fundamentals, scope=None,  # type: ignore[arg-type]
+            scalars=scalars,
+        )
+        view.scope = Scope(view.lookup, raw_names, scalars, definitions)
+        scalars["implied_fcf_growth"] = _implied_growth(
+            view.scope, company.statement_model
+        )
+        panel.views[company.ticker] = view
+
+    for criterion in library.criteria:
+        panel.add_criterion(criterion)
+    return panel

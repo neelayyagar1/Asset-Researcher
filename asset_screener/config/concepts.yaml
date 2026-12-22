@@ -1,0 +1,392 @@
+# What each line item MEANS, and the US-GAAP tags filers report it under.
+#
+# This is the screen's answer to the problem Asset Researcher solves with a
+# model call per company: XBRL has no universal name for "revenue". A model
+# call per company is right for one deep report and wrong for a universe,
+# so the mapping here is a fixed priority list per item, and the choice is
+# made per PERIOD rather than per company - a tag only counts for a period
+# it actually carries a value in. That last rule is not a detail. The
+# researcher once chose a debt tag ADP had stopped filing in 2011, and
+# every figure bridged across net debt inherited a $37m balance against
+# real borrowings near $3bn. A tag that must have a value in the period
+# cannot be stale.
+#
+# kind:  flow    - a duration fact (income statement, cash flow)
+#        stock   - an instant fact (balance sheet)
+#        average - a duration fact that is an average, not a sum (share
+#                  counts). Never added across quarters.
+# unit:  USD | shares | USD/shares
+# pick:  first (default) - the first tag in the list with a value wins
+#        max             - the largest value across the tags wins. Used
+#                          where one tag is a total and another a component
+#                          of it, and a filer may report both.
+# taxonomy: us-gaap unless stated.
+
+items:
+  # ------------------------------------------------------ income statement
+  revenue:
+    label: Revenue
+    kind: flow
+    unit: USD
+    # max, because contract revenue is a COMPONENT of total revenue for any
+    # filer with lease, interest or insurance income beside it, and such a
+    # filer reports both. First-match took the component and understated
+    # the top line of every bank and lessor in the universe.
+    pick: max
+    tags:
+      - Revenues
+      - RevenueFromContractWithCustomerExcludingAssessedTax
+      - RevenueFromContractWithCustomerIncludingAssessedTax
+      - SalesRevenueNet
+      - RevenuesNetOfInterestExpense
+      - SalesRevenueGoodsNet
+  cogs:
+    label: Cost of revenue
+    kind: flow
+    unit: USD
+    tags:
+      - CostOfRevenue
+      - CostOfGoodsAndServicesSold
+      - CostOfGoodsSold
+  gross_profit:
+    label: Gross profit
+    kind: flow
+    unit: USD
+    tags: [GrossProfit]
+  rd_expense:
+    label: Research and development
+    kind: flow
+    unit: USD
+    tags:
+      - ResearchAndDevelopmentExpense
+      - ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost
+  sga_expense:
+    label: Selling, general and administrative
+    kind: flow
+    unit: USD
+    tags: [SellingGeneralAndAdministrativeExpense]
+  operating_income:
+    label: Operating income
+    kind: flow
+    unit: USD
+    tags: [OperatingIncomeLoss]
+  interest_expense:
+    label: Interest expense
+    kind: flow
+    unit: USD
+    tags:
+      - InterestExpense
+      - InterestExpenseNonoperating
+      - InterestExpenseOperating
+      - InterestExpenseDebt
+      - InterestAndDebtExpense
+  pretax_income:
+    label: Income before taxes
+    kind: flow
+    unit: USD
+    tags:
+      - IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest
+      - IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments
+  income_tax:
+    label: Income tax expense
+    kind: flow
+    unit: USD
+    tags: [IncomeTaxExpenseBenefit]
+  net_income:
+    label: Net income
+    kind: flow
+    unit: USD
+    tags:
+      - NetIncomeLoss
+      - ProfitLoss
+      - NetIncomeLossAvailableToCommonStockholdersBasic
+  eps_diluted:
+    label: Diluted EPS
+    kind: flow
+    unit: USD/shares
+    tags:
+      - EarningsPerShareDiluted
+      - EarningsPerShareBasicAndDiluted
+  dps:
+    label: Dividends per share
+    kind: flow
+    unit: USD/shares
+    tags:
+      - CommonStockDividendsPerShareDeclared
+      - CommonStockDividendsPerShareCashPaid
+  shares_diluted:
+    label: Diluted shares, weighted average
+    kind: average
+    unit: shares
+    # The basic count is last and is a deliberate fallback. A company
+    # with no dilutive securities reports only a basic count - Exxon has
+    # not tagged a diluted one since 2013 - and for such a company the
+    # two are the same number. Without it Exxon had no share count and
+    # so no market value, on a screen of the five hundred largest.
+    tags:
+      - WeightedAverageNumberOfDilutedSharesOutstanding
+      - WeightedAverageNumberOfSharesOutstandingBasicAndDiluted
+      - WeightedAverageNumberOfSharesOutstandingBasic
+
+  # ------------------------------------------------------------- cash flow
+  operating_cash_flow:
+    label: Operating cash flow
+    kind: flow
+    unit: USD
+    tags:
+      - NetCashProvidedByUsedInOperatingActivities
+      - NetCashProvidedByUsedInOperatingActivitiesContinuingOperations
+  capex:
+    label: Capital expenditure
+    kind: flow
+    unit: USD
+    tags:
+      - PaymentsToAcquirePropertyPlantAndEquipment
+      - PaymentsToAcquireProductiveAssets
+      - PaymentsForCapitalImprovements
+  depreciation_amortization:
+    label: Depreciation and amortization
+    kind: flow
+    unit: USD
+    tags:
+      - DepreciationDepletionAndAmortization
+      - DepreciationAmortizationAndAccretionNet
+      - DepreciationAndAmortization
+  sbc:
+    label: Share-based compensation
+    kind: flow
+    unit: USD
+    tags:
+      - ShareBasedCompensation
+      - AllocatedShareBasedCompensationExpense
+  dividends_paid:
+    label: Dividends paid
+    kind: flow
+    unit: USD
+    tags:
+      - PaymentsOfDividends
+      - PaymentsOfDividendsCommonStock
+      - PaymentsOfOrdinaryDividends
+  buybacks:
+    label: Share repurchases
+    kind: flow
+    unit: USD
+    tags:
+      - PaymentsForRepurchaseOfCommonStock
+      - PaymentsForRepurchaseOfEquity
+  stock_issued:
+    label: Proceeds from share issuance
+    kind: flow
+    unit: USD
+    tags:
+      - ProceedsFromIssuanceOfCommonStock
+      - ProceedsFromIssuanceOrSaleOfEquity
+      - ProceedsFromStockOptionsExercised
+  acquisitions:
+    label: Cash paid for acquisitions
+    kind: flow
+    unit: USD
+    tags:
+      - PaymentsToAcquireBusinessesNetOfCashAcquired
+      - PaymentsToAcquireBusinessesAndInterestInAffiliates
+  goodwill_impairment:
+    label: Goodwill impairment
+    kind: flow
+    unit: USD
+    tags: [GoodwillImpairmentLoss]
+
+  # --------------------------------------------------------- balance sheet
+  total_assets:
+    label: Total assets
+    kind: stock
+    unit: USD
+    tags: [Assets]
+  current_assets:
+    label: Current assets
+    kind: stock
+    unit: USD
+    tags: [AssetsCurrent]
+  cash:
+    label: Cash and equivalents
+    kind: stock
+    unit: USD
+    tags:
+      - CashAndCashEquivalentsAtCarryingValue
+      - CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+      - Cash
+  short_term_investments:
+    label: Short-term investments
+    kind: stock
+    unit: USD
+    tags:
+      - MarketableSecuritiesCurrent
+      - ShortTermInvestments
+      - AvailableForSaleSecuritiesCurrent
+      - AvailableForSaleSecuritiesDebtSecuritiesCurrent
+      - OtherShortTermInvestments
+  receivables:
+    label: Accounts receivable
+    kind: stock
+    unit: USD
+    tags:
+      - AccountsReceivableNetCurrent
+      - ReceivablesNetCurrent
+  inventory:
+    label: Inventory
+    kind: stock
+    unit: USD
+    tags: [InventoryNet]
+  ppe_net:
+    label: Property, plant and equipment, net
+    kind: stock
+    unit: USD
+    tags:
+      - PropertyPlantAndEquipmentNet
+      - PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization
+  goodwill:
+    label: Goodwill
+    kind: stock
+    unit: USD
+    tags: [Goodwill]
+  intangibles:
+    label: Intangible assets excluding goodwill
+    kind: stock
+    unit: USD
+    tags:
+      - IntangibleAssetsNetExcludingGoodwill
+      - FiniteLivedIntangibleAssetsNet
+  total_liabilities:
+    label: Total liabilities
+    kind: stock
+    unit: USD
+    tags: [Liabilities]
+  liabilities_and_equity:
+    label: Total liabilities and equity
+    kind: stock
+    unit: USD
+    tags: [LiabilitiesAndStockholdersEquity]
+  current_liabilities:
+    label: Current liabilities
+    kind: stock
+    unit: USD
+    tags: [LiabilitiesCurrent]
+  payables:
+    label: Accounts payable
+    kind: stock
+    unit: USD
+    tags:
+      - AccountsPayableCurrent
+      - AccountsPayableTradeCurrent
+  deferred_revenue:
+    label: Deferred revenue, current
+    kind: stock
+    unit: USD
+    tags:
+      - ContractWithCustomerLiabilityCurrent
+      - DeferredRevenueCurrent
+  # Debt is reported four different ways, and adding the wrong two counts
+  # the same borrowing twice. Each is kept as its own item and the total
+  # is assembled in `fundamentals.py`, where the rule is written out.
+  debt_combined:
+    label: Debt, long and short combined
+    kind: stock
+    unit: USD
+    tags: [DebtLongtermAndShorttermCombinedAmount]
+  debt_long_incl_current:
+    label: Long-term debt including current portion
+    kind: stock
+    unit: USD
+    tags:
+      - LongTermDebt
+      - LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+  debt_long_noncurrent:
+    label: Long-term debt, non-current
+    kind: stock
+    unit: USD
+    tags:
+      - LongTermDebtNoncurrent
+      - LongTermDebtAndCapitalLeaseObligations
+  debt_long_current:
+    label: Current portion of long-term debt
+    kind: stock
+    unit: USD
+    tags:
+      - LongTermDebtCurrent
+      - LongTermDebtAndCapitalLeaseObligationsCurrent
+  debt_current_all:
+    label: Debt due within a year, all kinds
+    kind: stock
+    unit: USD
+    tags: [DebtCurrent]
+  short_borrowings:
+    label: Short-term borrowings
+    kind: stock
+    unit: USD
+    tags:
+      - ShortTermBorrowings
+      - CommercialPaper
+      - OtherShortTermBorrowings
+  # Filers that report debt by instrument rather than by maturity - most
+  # REITs and many utilities. Summed only as a fallback, and only where
+  # the sum passes the interest-rate check in criteria.yaml.
+  debt_notes:
+    label: Notes payable
+    kind: stock
+    unit: USD
+    tags:
+      - NotesPayable
+      - SeniorNotes
+      - LongTermNotesPayable
+      - UnsecuredDebt
+  debt_credit_lines:
+    label: Lines of credit
+    kind: stock
+    unit: USD
+    tags:
+      - LineOfCredit
+      - LongTermLineOfCredit
+  debt_secured:
+    label: Secured debt
+    kind: stock
+    unit: USD
+    tags:
+      - SecuredDebt
+      - MortgageLoansOnRealEstate
+  debt_loans:
+    label: Loans payable
+    kind: stock
+    unit: USD
+    tags:
+      - LoansPayable
+      - LongTermLoansPayable
+      - OtherLoansPayable
+  debt_convertible:
+    label: Convertible notes
+    kind: stock
+    unit: USD
+    tags:
+      - ConvertibleNotesPayable
+      - ConvertibleDebt
+  total_equity:
+    label: Shareholders' equity
+    kind: stock
+    unit: USD
+    tags:
+      - StockholdersEquity
+      - StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+  retained_earnings:
+    label: Retained earnings
+    kind: stock
+    unit: USD
+    tags: [RetainedEarningsAccumulatedDeficit]
+  shares_outstanding:
+    label: Shares outstanding
+    kind: stock
+    unit: shares
+    tags: [CommonStockSharesOutstanding]
+  cover_shares:
+    label: Shares outstanding, cover page
+    kind: stock
+    unit: shares
+    taxonomy: dei
+    tags: [EntityCommonStockSharesOutstanding]

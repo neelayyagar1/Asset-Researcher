@@ -612,3 +612,97 @@ Stated because a roadmap that omits them is marketing.
 - **The discount rate is a convention, not a derivation.** Deriving it from
   the filer's own capital structure is the obvious next step and is labelled
   as missing in every assumptions table.
+
+---
+
+## 11. Asset Screener
+
+A second product in this repository: `asset_screener/` and
+`screener_app.py`. It ranks a universe of companies on criteria a reader
+chooses and weights. It shares Asset Researcher's EDGAR client, its
+statement-model classification, its reverse discounted cash flow and its
+shell, and nothing else.
+
+### Why it does not reuse the series builder
+
+§5 builds a series from the most recently filed value for each period.
+That is correct for a note written today and wrong for a screen, for one
+reason: a ranking "as of" a past date built on later restatements has
+used information that did not exist then. So the screen keeps its own
+store (`store.py`), in which every fact carries the date it was filed,
+and every read takes an `as_of`. Rows are deduplicated on the way in
+without losing that: a period's value is stored when first filed and
+again only when a later filing changes it.
+
+It also does not reuse §5's concept resolution, which costs a model call
+per company. `config/concepts.yaml` gives each line item an ordered list
+of US-GAAP tags, and `fundamentals.py` chooses among them **per period**:
+a tag counts only in a period it carries a value for. The §5 resolver
+once chose a tag ADP had stopped filing in 2011; a tag that must have a
+value in the period cannot be stale.
+
+### The pipeline
+
+| Module | Does |
+| --- | --- |
+| `ingest.py` | companyfacts and submissions payloads into store rows. Pure. |
+| `store.py` | SQLite: facts by filing date, filings, quotes, prices, short interest, insider transactions |
+| `fundamentals.py` | as-of facts into an annual view and a current (trailing twelve months, latest balance) view |
+| `formula.py` | the formula language: parse, validate, evaluate |
+| `library.py` | `config/criteria.yaml` loaded and checked |
+| `engine.py` | the panel: every criterion for every company; `SessionPanel` for one visitor's additions |
+| `scoring.py` | recipe and panel into a ranking |
+| `portfolio.py`, `uploads.py` | a reader's holdings and data files |
+| `market.py`, `insiders.py` | price analytics, FINRA short interest, Form 4 |
+
+### Trailing twelve months
+
+    TTM = last fiscal year + this year to date - last year to the same date
+
+All three are filed facts: the year-to-date column of the latest 10-Q
+and its prior-year comparative. The year-to-date fact is the one ending
+at the latest period that STARTS where the fiscal year does, which is
+what separates it from the three-month column ending the same day.
+Period ends are matched within twelve days, because a 52/53-week
+calendar moves them. Where a piece is missing the last fiscal year is
+used and `Fundamentals.basis` says so.
+
+### The formula language
+
+Every criterion, built-in or a reader's, is an expression evaluated by
+`formula.Scope`. The text is parsed with `ast.parse`, every node is
+checked against a whitelist, and the tree is walked by the evaluator; it
+is never compiled or executed. A bare line item means "now"; history is
+reached through functions (`fy`, `prev`, `avg`, `cagr`, `slope`). A
+missing input makes the result missing, comparisons are three-valued so
+an unknown cannot pass a test, and a derived item that names itself
+reads the filed line under it. Exponentiation is done in floating point
+because Python's integer powers are exact and unbounded.
+
+### Scoring
+
+Percentile rank by default, winsorised z-score as the alternative,
+against the universe or within sector. Normalisation is always over the
+whole comparison group and filters remove companies from the listing
+only, so tightening a filter never moves a surviving company's score.
+Coverage is the share of the WHOLE recipe, by weight, a company has data
+for; measured against applicable criteria instead, a bank scored fully
+covered on the quarter of a quality recipe that describes a bank.
+
+### Debt
+
+Filers state debt by maturity or by instrument, and a reading in either
+form can miss borrowings tagged in the other. `total_debt` is the larger
+of the two readings, then checked: interest expense over debt above 15%
+means the figure is missing most of the debt, and it is reported as
+unknown rather than as small.
+
+### Known limits
+
+- The tag lists are fixed. An unusual filer shows blanks, not guesses.
+- Sector-specific line items (net interest income, funds from
+  operations) are not in the screen; banks and REITs are ranked on the
+  criteria that describe every company.
+- No backtest engine. The store supports one; nothing runs one.
+- Price history covers two years, the free plan's limit, so there is no
+  criterion needing a longer one.

@@ -70,6 +70,21 @@ class EdgarClient:
             raise EdgarError(f"{resp.status_code} from {url}: {resp.text[:300]}")
         return resp.content
 
+    def fetch_json(self, url: str) -> dict:
+        """One request, rate-limited, and nothing written to the cache.
+
+        For a caller that keeps its own store. The screen reads five
+        hundred companyfacts payloads of several megabytes each and
+        keeps a few thousand rows from every one; caching the payloads
+        as well would put a gigabyte and a half on disk to hold data
+        the store already has in the form it is used in.
+        """
+        return json.loads(self._get(url))
+
+    def fetch_bytes(self, url: str) -> bytes:
+        """As `fetch_json`, for a document that is not JSON."""
+        return self._get(url)
+
     def get_json(self, url: str, cache_key: str, ttl_seconds: float | None) -> dict:
         cached = self._cache.get(cache_key, ttl_seconds)
         if cached is not None:

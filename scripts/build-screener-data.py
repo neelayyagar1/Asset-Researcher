@@ -1,0 +1,265 @@
+"""Build or refresh the screen's data store.
+
+    python scripts/build-screener-data.py facts      # SEC filings, ~15 min
+    python scripts/build-screener-data.py quotes     # today's prices, ~9 min
+    python scripts/build-screener-data.py prices     # 2y history, ~100 min
+    python scripts/build-screener-data.py short      # FINRA short interest
+    python scripts/build-screener-data.py insiders   # Form 4s, a few hours
+    python scripts/build-screener-data.py verify     # check market values
+
+Each stage is independent and resumable: a company already ingested
+today is skipped, so an interrupted run picks up where it stopped. Add
+`--only AAPL,MSFT` to work on a few names and `--force` to redo them.
+
+Everything this writes is public data and re-derivable, which is why the
+store lives under `data/` and is not committed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from asset_researcher.config import get_settings  # noqa: E402
+from asset_researcher.quant.sectors import classify_sic  # noqa: E402
+from asset_researcher.sources.edgar.client import EdgarClient, EdgarError  # noqa: E402
+from asset_researcher.sources.edgar.resolve import cik_to_padded  # noqa: E402
+from asset_screener.concepts import load_concepts  # noqa: E402
+from asset_screener.ingest import (  # noqa: E402
+    extract_facts, extract_filings, extract_identity,
+)
+from asset_screener.sectors import sector_for  # noqa: E402
+from asset_screener.store import CompanyRow, Store  # noqa: E402
+from asset_screener.universe import load_predecessors, load_universe  # noqa: E402
+
+DEFAULT_DB = ROOT / "data" / "screener" / "screener.db"
+
+
+def _selected(args) -> list[tuple[str, int]]:
+    universe = load_universe()
+    if args.only:
+        wanted = {t.strip().upper() for t in args.only.split(",")}
+        universe = [(t, c) for t, c in universe if t in wanted]
+    return universe
+
+
+def stage_facts(store: Store, args) -> int:
+    settings = get_settings()
+    client = EdgarClient(settings)
+    concepts = load_concepts()
+    today = date.today()
+    done = {c.cik: c for c in store.companies()}
+    universe = _selected(args)
+    predecessors = load_predecessors()
+    failures = 0
+    started = time.monotonic()
+    for index, (ticker, cik) in enumerate(universe, 1):
+        existing = done.get(cik)
+        if existing and existing.ingested == today.isoformat() and not args.force:
+            continue
+        padded = cik_to_padded(cik)
+        try:
+            submissions = client.fetch_json(
+                f"https://data.sec.gov/submissions/{padded}.json"
+            )
+            payload = client.fetch_json(
+                f"https://data.sec.gov/api/xbrl/companyfacts/{padded}.json"
+            )
+        except EdgarError as problem:
+            failures += 1
+            print(f"[{index}/{len(universe)}] {ticker}: {problem}", flush=True)
+            continue
+        identity = extract_identity(submissions)
+        extracted = extract_facts(payload, concepts, today)
+        for former in predecessors.get(ticker, []):
+            former_padded = cik_to_padded(former)
+            try:
+                former_name = client.fetch_json(
+                    f"https://data.sec.gov/submissions/{former_padded}.json"
+                ).get("name", "?")
+                earlier = extract_facts(
+                    client.fetch_json(
+                        "https://data.sec.gov/api/xbrl/companyfacts/"
+                        f"{former_padded}.json"
+                    ),
+                    concepts, today,
+                )
+            except EdgarError as problem:
+                failures += 1
+                print(f"{ticker}: predecessor {former}: {problem}", flush=True)
+                continue
+            # Printed so a wrong CIK in predecessors.yaml is seen.
+            print(
+                f"{ticker}: merging {len(earlier.facts)} facts from "
+                f"predecessor {former} ({former_name}) into "
+                f"{identity.name}",
+                flush=True,
+            )
+            extracted.facts.extend(earlier.facts)
+        filings, earliest = extract_filings(submissions)
+        store.upsert_company(CompanyRow(
+            cik=cik, ticker=ticker,
+            name=identity.name or payload.get("entityName", ticker),
+            sic=identity.sic, sic_description=identity.sic_description,
+            statement_model=classify_sic(identity.sic, settings),
+            sector=sector_for(identity.sic, ticker),
+            exchange=identity.exchange,
+            fiscal_year_end=identity.fiscal_year_end,
+            foreign_currency=extracted.foreign_currency,
+            ingested=today.isoformat(),
+        ))
+        store.replace_facts(cik, extracted.facts)
+        store.replace_filings(cik, filings)
+        store.set_meta(f"filings_from:{cik}", earliest)
+        if index % 25 == 0 or index == len(universe):
+            elapsed = time.monotonic() - started
+            print(
+                f"[{index}/{len(universe)}] {ticker}: "
+                f"{len(extracted.facts)} facts, {store.fact_count()} total, "
+                f"{elapsed:.0f}s",
+                flush=True,
+            )
+    store.set_meta("facts_built", today.isoformat())
+    print(f"facts: done, {failures} failures", flush=True)
+    return 1 if failures else 0
+
+
+def stage_quotes(store: Store, args) -> int:
+    from asset_researcher.sources.finnhub import FinnhubClient, FinnhubError
+
+    client = FinnhubClient(get_settings())
+    universe = _selected(args)
+    missing = 0
+    for index, (ticker, _) in enumerate(universe, 1):
+        # The exchange writes a share class with a dot; the SEC, and so
+        # this store, with a dash.
+        symbol = ticker.replace("-", ".")
+        try:
+            quote = client.get_quote(symbol)
+        except FinnhubError as problem:
+            missing += 1
+            print(f"{ticker}: {problem}", flush=True)
+            continue
+        if quote is None:
+            missing += 1
+            print(f"{ticker}: no quote", flush=True)
+            continue
+        store.set_quote(ticker, quote.price, quote.as_of, "Finnhub")
+        if index % 50 == 0 or index == len(universe):
+            print(f"[{index}/{len(universe)}] quotes", flush=True)
+    store.set_meta("quotes_built", date.today().isoformat())
+    print(f"quotes: done, {missing} missing", flush=True)
+    return 0
+
+
+def stage_prices(store: Store, args) -> int:
+    from asset_screener.market import build_price_history
+
+    return build_price_history(store, _selected(args), force=args.force)
+
+
+def stage_short(store: Store, args) -> int:
+    from asset_screener.market import build_short_interest
+
+    return build_short_interest(store, _selected(args))
+
+
+def stage_insiders(store: Store, args) -> int:
+    from asset_screener.insiders import build_insider_transactions
+
+    return build_insider_transactions(
+        store, EdgarClient(get_settings()), _selected(args), force=args.force
+    )
+
+
+def stage_verify(store: Store, args) -> int:
+    """Compare every computed market value with an independent one.
+
+    The screen computes market capitalisation itself, from a quoted
+    price and a FILED share count, because that is the only version
+    whose inputs can each be traced. This stage asks the quote provider
+    for its own figure and lists every company where the two differ by
+    more than 15%. Nothing is corrected from it: a disagreement is a
+    question about a share count - several classes, a recent split, a
+    stale cover page - and the list is where to start asking.
+    """
+    from asset_researcher.sources.finnhub import FinnhubClient, FinnhubError
+    from asset_screener.engine import build_panel
+    from asset_screener.library import load_library
+
+    client = FinnhubClient(get_settings())
+    panel = build_panel(store, load_library())
+    computed = panel.values["market_cap"]
+    compared = 0
+    missing = []
+    apart = []
+    for index, (ticker, _) in enumerate(_selected(args), 1):
+        ours = computed.get(ticker)
+        if ticker not in computed:
+            continue
+        if ours is None:
+            missing.append(ticker)
+            continue
+        try:
+            profile = client.get_profile(ticker.replace("-", "."))
+        except FinnhubError:
+            continue
+        theirs = profile.market_cap if profile else None
+        if not theirs:
+            continue
+        compared += 1
+        gap = ours / theirs - 1
+        if abs(gap) > 0.15:
+            apart.append((ticker, gap, ours, theirs))
+        if index % 100 == 0:
+            print(f"[{index}] verify", flush=True)
+    apart.sort(key=lambda row: -abs(row[1]))
+    print(f"verify: {compared} compared, {compared - len(apart)} within 15%", flush=True)
+    for ticker, gap, ours, theirs in apart:
+        print(
+            f"  {ticker:6s} ours ${ours / 1e9:,.1f}B  theirs ${theirs / 1e9:,.1f}B"
+            f"  ({gap:+.0%})",
+            flush=True,
+        )
+    if missing:
+        print(f"  no market value computed: {', '.join(missing)}", flush=True)
+    store.set_meta(
+        "market_cap_check",
+        f"{compared - len(apart)} of {compared} within 15% of the quote "
+        f"provider's own figure",
+    )
+    return 0
+
+
+STAGES = {
+    "verify": stage_verify,
+    "facts": stage_facts,
+    "quotes": stage_quotes,
+    "prices": stage_prices,
+    "short": stage_short,
+    "insiders": stage_insiders,
+}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("stage", choices=sorted(STAGES))
+    parser.add_argument("--db", default=str(DEFAULT_DB))
+    parser.add_argument("--only", default="")
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    store = Store(args.db)
+    try:
+        return STAGES[args.stage](store, args)
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

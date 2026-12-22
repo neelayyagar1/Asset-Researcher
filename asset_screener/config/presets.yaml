@@ -1,0 +1,75 @@
+# Starting recipes. A reader who opens a blank weight grid builds nothing;
+# one who opens a working screen edits it. Each of these is a common,
+# nameable approach, stated as criteria and weights so it can be argued
+# with and changed - none is a recommendation.
+
+presets:
+  - name: Quality compounder
+    description: High, steady returns on capital, reinvested, without a stretched balance sheet.
+    within_sector: false
+    picks:
+      - {criterion: roic_5y, weight: 25}
+      - {criterion: roic_stability, weight: 10}
+      - {criterion: gross_margin_stability, weight: 10}
+      - {criterion: compounding_rate, weight: 15}
+      - {criterion: revenue_cagr_5y, weight: 10}
+      - {criterion: fcf_conversion, weight: 10}
+      - {criterion: net_debt_to_ebitda, weight: 10}
+      - {criterion: share_count_cagr_5y, weight: 10}
+  - name: Deep value
+    description: Cheap on cash earnings and assets, with a balance sheet that survives being wrong.
+    within_sector: true
+    picks:
+      - {criterion: ebit_yield, weight: 30}
+      - {criterion: fcf_yield, weight: 25}
+      - {criterion: price_to_tangible_book, weight: 10}
+      - {criterion: shareholder_yield, weight: 15}
+      - {criterion: altman_z, weight: 10}
+      - {criterion: piotroski_f, weight: 10}
+  - name: Magic formula
+    description: Greenblatt's two factors - a high earnings yield and a high return on capital, equally weighted.
+    within_sector: false
+    picks:
+      - {criterion: ebit_yield, weight: 50}
+      - {criterion: roic, weight: 50}
+  - name: Growth at a reasonable price
+    description: Growth that has been delivered and is accelerating, at a price that does not already assume it.
+    within_sector: false
+    picks:
+      - {criterion: revenue_cagr_3y, weight: 20}
+      - {criterion: eps_cagr_5y, weight: 20}
+      - {criterion: revenue_acceleration, weight: 10}
+      - {criterion: expectations_gap, weight: 25}
+      - {criterion: peg, weight: 15}
+      - {criterion: roic, weight: 10}
+  - name: Dividend safety
+    description: A dividend paid out of cash, by a business that can keep paying it.
+    within_sector: false
+    filters:
+      - {criterion: dividend_yield, op: ">", value: 0.005}
+    picks:
+      - {criterion: dividend_cover, weight: 30}
+      - {criterion: dividend_yield, weight: 15}
+      - {criterion: dividend_growth_5y, weight: 15}
+      - {criterion: net_debt_to_ebitda, weight: 15}
+      - {criterion: interest_coverage, weight: 10}
+      - {criterion: cash_backing, weight: 15}
+  - name: Short candidates
+    description: Reported profit running ahead of cash, on several measures at once. Ranked so the MOST suspect come first.
+    within_sector: false
+    picks:
+      - {criterion: accruals, weight: 20, better: higher}
+      - {criterion: receivables_vs_revenue, weight: 15, better: higher}
+      - {criterion: inventory_vs_cogs, weight: 10, better: higher}
+      - {criterion: dso_change, weight: 10, better: higher}
+      - {criterion: beneish_m, weight: 20, better: higher}
+      - {criterion: cash_backing_trend, weight: 10, better: lower}
+      - {criterion: sbc_to_fcf, weight: 5, better: higher}
+      - {criterion: expectations_gap, weight: 10, better: higher}
+  - name: Expectations gap
+    description: Where the price asks for the least against what the company has delivered.
+    within_sector: false
+    picks:
+      - {criterion: expectations_gap, weight: 60}
+      - {criterion: roic_5y, weight: 20}
+      - {criterion: fcf_conversion, weight: 20}

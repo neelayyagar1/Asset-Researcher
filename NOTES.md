@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-873 tests, no network, about a minute. Every fix below was
+1087 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -854,3 +854,220 @@ documentation for carrying the passphrase, which is the guard working.
 
 **The archive.** Six notes, sealed, committed as a blob. Without the
 key it is bytes.
+
+---
+
+# 8. Asset Screener — the second product
+
+Built 22 December 2026, from the PM's brief after he read Asset
+Researcher: every openly available criterion in one place, an investor
+picks the ones they care about and weights them, and every company is
+ranked on exactly that. His words were "take things you care about,
+quantify it, each stock has a ranking." Yours were a grocery store:
+everyone is offered the same ingredients and everyone leaves with
+something different.
+
+It lives in this repository as its own package (`asset_screener/`) and
+its own app (`screener_app.py`), on Asset Researcher's SEC engine and in
+its shell. It is on the branch `asset-screener` and has **not** been
+pushed: `main` deploys the live site the PM has the link to.
+
+## What it is, in one paragraph
+
+Five hundred companies, a hundred and eleven criteria, and a recipe.
+The reader chooses criteria, gives each a weight and a direction, and
+optionally filters; every company is scored on that recipe and ranked,
+against the whole universe or against its own sector. They can open any
+company to see where it stands on everything, paste in a portfolio to
+read it against the same recipe, write a criterion of their own as a
+formula, or upload their own data as one. Nothing in it calls a model,
+so using it costs nothing.
+
+## Running it
+
+    .venv/bin/streamlit run screener_app.py
+
+The data is built once and refreshed when you want it fresher. Each
+stage is independent and picks up where it stopped:
+
+    .venv/bin/python scripts/build-screener-data.py facts      # SEC, ~9 min
+    .venv/bin/python scripts/build-screener-data.py quotes     # ~9 min
+    .venv/bin/python scripts/build-screener-data.py short      # FINRA, seconds
+    .venv/bin/python scripts/build-screener-data.py prices     # ~100 min
+    .venv/bin/python scripts/build-screener-data.py insiders   # a few hours
+    .venv/bin/python scripts/build-screener-data.py verify     # check market values
+
+It writes `data/screener/screener.db`, about 130 MB, which is public
+data and is not committed. `MASSIVE_API_KEY` in `.env` is needed only
+for `prices`.
+
+## The words you will be asked about
+
+- **Quantamental.** Fundamental judgements expressed as numbers so they
+  can be ranked. Not a third kind of investing: a fundamental investor's
+  criteria, applied systematically.
+- **Factor / criterion.** One measurable thing an investor cares about,
+  computed the same way for every company.
+- **Percentile rank.** Where a company sits among the others, 0 to 100.
+  The default way a criterion becomes a score here, because one absurd
+  outlier cannot distort it.
+- **Z-score.** How many standard deviations from the average. Offered as
+  the alternative, with the extreme 1% at each end pulled in
+  ("winsorised") so an outlier cannot run the ranking.
+- **Sector-neutral.** Ranking each company against its own sector, so a
+  value screen is not simply a list of banks.
+- **Trailing twelve months (TTM).** The last four quarters. Computed as
+  last fiscal year, plus this year to date, less last year to the same
+  date - all three as filed.
+- **Point-in-time.** Data stored with the date it became known, so a
+  past date can be reconstructed without reading later restatements.
+- **Look-ahead bias.** Testing a strategy on information that was not
+  available at the time. The fault point-in-time data exists to prevent,
+  and the first thing a quant asks about.
+- **Coverage.** The share of a recipe, by weight, a company has data
+  for. Printed beside every score.
+
+## The decisions, and why
+
+**A new product on the old engine, not a tab.** Asset Researcher goes
+deep on one company and writes prose; a screen goes shallow across
+hundreds and returns a sorted list. Bolting one onto the other makes
+both worse. But what a screen needs underneath - every company's filed
+figures, mapped onto common line items, checked - is the engine that
+already existed.
+
+**No model anywhere in it.** Asset Researcher resolves each company's
+XBRL tags with a model call, which is right for one deep report and
+wrong for five hundred companies. The screen uses a fixed priority list
+of tags per line item, and chooses per period rather than per company -
+a tag only counts in a period it actually carries a value for, so a tag
+a filer abandoned years ago cannot be picked up.
+
+**Every fact is kept with its filing date.** Asset Researcher takes the
+most recently filed value for a period, which is right for a note
+written today. A screen cannot: rank "as of 2023" on figures restated
+in 2024 and it has read tomorrow's newspaper. The store answers "what
+was known on this date", so a backtest later is a loop around existing
+code rather than a second data model. There is no backtest yet.
+
+**Every criterion is a one-line formula, and so is the reader's own.**
+The hundred and eleven built-in criteria are written in the same small
+language the "Your criteria" box accepts. That is the only honest way
+to promise a reader's criterion is a first-class one, and it means the
+library is its own documentation: every formula is printed beside the
+criterion it defines.
+
+**The formula box cannot run code.** A formula is parsed to a syntax
+tree, every node is checked against a short whitelist, and the tree is
+walked by an evaluator written for it. There is no attribute access, no
+indexing, no strings and no names beyond line items and the listed
+functions, so there is nothing to reach the interpreter through.
+
+**A missing value is never a low score.** A company is scored on the
+criteria it has values for and its coverage is printed. Below two
+thirds of the recipe by weight it is left out and listed with the
+reason. A criterion that does not apply to a kind of company - a bank's
+gross margin - is shown as not applicable rather than as a blank.
+
+**Sectors are ours, not GICS.** GICS is licensed. Each company is
+grouped by the industry code on its own SEC record through a table in
+the repository, with a short list of named exceptions where the code is
+right on paper and useless in practice (Visa is filed under business
+services).
+
+**A visitor's own criteria are theirs alone.** The computed panel is
+shared by everyone using the app. A formula one visitor writes, and
+above all a file one visitor uploads, lives in a per-session layer over
+it and is never written into the shared copy.
+
+## The defects that mattered, and how each was found
+
+None of these was found by a test passing. Each was found by building
+the real data and reading named companies.
+
+**Banks topped the quality screen.** The first ranking of "Quality
+compounder" was led by a credit-card lender and two asset managers.
+Most of that recipe does not describe a bank, a bank had data for the
+little that did, and coverage was being measured against the criteria
+that *apply* - so every bank scored "100% covered" on a quarter of the
+recipe. Coverage is now measured against the whole recipe, and such a
+company is listed as "only 20% of this recipe applies".
+
+**A REIT with $27bn of debt read as barely levered - twice.** Realty
+Income tags its borrowings by instrument, and the by-maturity tags
+caught only its commercial paper. The first fix added the instrument
+tags and an interest-rate check to choose between the two readings. It
+failed on the same company: the filer had changed its interest-expense
+tag in 2024, so there was no interest figure, the check passed with
+nothing to check, and the sliver won again. The debt is now the larger
+of the two readings - each is a floor - which does not depend on the
+check at all.
+
+**Exxon had no fiscal years.** It reorganised into a new holding
+company, which gave it a new SEC registration whose record starts in
+July 2026. A century of filings is under the old one. Three companies
+were like this; `predecessors.yaml` names the earlier registration and
+the build prints both names so a wrong entry is visible.
+
+**Exxon then had no market value.** It reports no diluted share count,
+because it has nothing dilutive, so there was no share count at all.
+The basic count is now the fallback.
+
+**A 306% return on capital.** A company whose cash nearly equals its
+debt plus equity has invested capital near zero, and a return on nearly
+nothing is a very large number that means nothing. Below 5% of total
+assets the base is treated as not measurable.
+
+**Every price bar was a day early.** The provider stamps a session at
+02:00 UTC. Read in the laptop's own zone that is the evening before,
+and Monday's close was dated Sunday. Bars are dated in UTC.
+
+**The formula box could be made to run forever.** `10 ** 10 ** 10`
+is exact integer arithmetic in Python and does not return. Powers are
+computed in floating point, which overflows in constant time.
+
+**The page recomputed on every click.** The cache was keyed on the data
+file's modification time, and a price build touches the file every
+twelve seconds for a hundred minutes. It is keyed on the build stamps.
+
+## What is verified, and what is not
+
+Verified, and how:
+
+- 214 tests on the screen, no network, in the main suite. The
+  arithmetic tests run on companies written out by hand, so an expected
+  figure can be checked by reading the test.
+- The whole pipeline was run on live SEC data for 503 companies with no
+  failures, and named companies were read against it by eye.
+- All six views were opened in a browser on real data.
+
+Not verified, and worth knowing before you say otherwise:
+
+- **No figure has been checked line by line against a filing** the way
+  Asset Researcher's were. The engine's building blocks are tested and
+  the outputs are plausible; that is a weaker claim than "audited".
+- **Tag lists miss things.** A filer that tags a line unusually shows a
+  blank. Roughly two thirds of the fundamental criteria have a value
+  for at least 80% of the companies they apply to; inventory, deferred
+  revenue and R&D are the thin ones, mostly because many companies
+  simply do not have them.
+- **The insider and price criteria were mid-build** when this was
+  written. Both are tested on synthetic data and were checked on a
+  handful of real companies.
+- **Nothing has been tested against history.** No criterion here is
+  claimed to predict returns. The library's descriptions cite what the
+  literature found; this tool has not reproduced any of it.
+
+## Open, and yours to decide
+
+- **Deploying it.** A second Streamlit app from the same repository
+  works, but the data file is 130 MB and is not committed, and the
+  quotes and price history are free-tier data whose terms restrict
+  redistribution. A public deployment needs a decision on both.
+- **The gate is duplicated.** `asset_screener/gate.py` is a clean copy
+  of the logic inside `app.py`. Moving Asset Researcher onto it is a
+  small change I left alone because `app.py` is live.
+- **Not built:** a backtest, alerts on change, buyback timing (needs
+  more than two years of prices), filing-text criteria (risk-factor
+  changes), sector-specific criteria for banks and REITs, and the
+  narrative-divergence score that would join the two products.

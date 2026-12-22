@@ -1,0 +1,206 @@
+"""The formula language: what it computes, and what it refuses to run.
+
+The formulas come from a text box. The second half of this file is the
+part that matters most: nothing typed there may reach the interpreter.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from asset_screener.formula import (
+    FUNCTION_HELP, FUNCTIONS, FormulaError, Scope, names_in, parse,
+)
+
+DATA = {
+    "revenue": {("now", 0): 120, ("now", 1): 100,
+                ("fy", 0): 110, ("fy", 1): 100, ("fy", 2): 90, ("fy", 3): 80},
+    "cost": {("now", 0): 60, ("now", 1): 55,
+             ("fy", 0): 55, ("fy", 1): 52, ("fy", 2): 50, ("fy", 3): 40},
+    "loss": {("now", 0): -5, ("fy", 0): -5, ("fy", 1): 4},
+}
+
+
+def scope(definitions=None, scalars=None):
+    return Scope(
+        lambda n, m, o: DATA.get(n, {}).get((m, o)),
+        set(DATA), scalars if scalars is not None else {"price": 10.0},
+        {k: parse(v) for k, v in (definitions or {}).items()},
+    )
+
+
+def run(text, **kwargs):
+    return scope(**kwargs).evaluate(parse(text))
+
+
+# ------------------------------------------------------------- arithmetic
+
+def test_a_bare_name_means_now():
+    assert run("revenue") == 120
+    assert run("revenue - cost") == 60
+
+
+def test_history_is_reached_through_functions():
+    assert run("fy(revenue)") == 110
+    assert run("fy(revenue, 2)") == 90
+    assert run("prev(revenue)") == 100
+    assert run("avg(revenue, 4)") == (110 + 100 + 90 + 80) / 4
+    assert run("lo(revenue, 4)") == 80 and run("hi(revenue, 4)") == 110
+    assert run("total(cost, 2)") == 107
+
+
+def test_compound_growth_is_between_fiscal_years():
+    assert run("cagr(revenue, 3)") == pytest.approx((110 / 80) ** (1 / 3) - 1)
+
+
+def test_growth_and_change_compare_with_a_year_earlier():
+    assert run("growth(revenue)") == pytest.approx(0.2)
+    assert run("chg(revenue)") == 20
+
+
+def test_slope_is_the_change_per_year():
+    assert run("slope(revenue, 4)") == pytest.approx(10.0)
+
+
+def test_an_expression_can_be_measured_over_history():
+    assert run("avg((revenue - cost) / revenue, 2)") == pytest.approx(
+        ((110 - 55) / 110 + (100 - 52) / 100) / 2
+    )
+
+
+# ---------------------------------------------------------- missing values
+
+def test_a_missing_input_makes_the_result_missing_never_zero():
+    assert run("revenue + fy(revenue, 9)") is None
+    assert run("revenue / 0") is None
+    assert run("avg(revenue, 5)") is None, (
+        "a five-year average over four years of data is a different statistic"
+    )
+
+
+def test_a_ratio_on_a_negative_base_is_missing_on_purpose():
+    assert run("revenue / pos(loss)") is None
+    assert run("cagr(loss, 1)") is None
+
+
+def test_nz_and_coalesce_are_the_only_ways_to_supply_a_default():
+    assert run("nz(fy(revenue, 9))") == 0
+    assert run("coalesce(fy(revenue, 9), 7)") == 7
+    assert run("coalesce(na(), na())") is None
+
+
+def test_unknown_is_not_treated_as_a_pass_or_a_fail():
+    """Three-valued logic: an unknown input cannot satisfy a test."""
+    assert run("b(fy(revenue, 9) > 0)") == 0
+    assert run("if_(fy(revenue, 9) > 0, 1, 2)") is None
+    assert run("1 if (revenue > 100 and fy(revenue, 9) > 0) else 0") is None
+    assert run("1 if (revenue > 100 or fy(revenue, 9) > 0) else 0") == 1
+    assert run("1 if (revenue > 500 and fy(revenue, 9) > 0) else 0") == 0
+
+
+def test_tests_count_as_one_and_zero():
+    assert run("b(revenue > 100) + b(cost > 100)") == 1
+    assert run("revenue > 100") == 1.0
+    assert run("count(revenue > 95, 4)") == 2
+
+
+def test_a_value_that_exists_only_now_has_no_history():
+    assert run("price * 2") == 20
+    assert run("fy(price)") is None
+    assert run("prev(price)") is None
+
+
+# ------------------------------------------------------------ definitions
+
+def test_a_definition_can_be_read_by_another_formula():
+    assert run("margin * 100", definitions={"margin": "(revenue - cost) / revenue"}) == 50
+
+
+def test_a_definition_naming_itself_reads_the_filed_line_under_it():
+    assert run("revenue", definitions={"revenue": "coalesce(revenue, 0) + 1"}) == 121
+
+
+def test_a_circular_definition_is_reported_not_recursed():
+    with pytest.raises(FormulaError, match="Circular"):
+        run("a", definitions={"a": "b + 1", "b": "a + 1"})
+
+
+def test_an_unknown_name_is_named_in_the_error():
+    with pytest.raises(FormulaError, match="'revnue'"):
+        run("revnue / cost")
+
+
+# ------------------------------------------------------------- the fence
+
+@pytest.mark.parametrize("hostile", [
+    "__import__('os').system('id')",
+    "revenue.__class__",
+    "revenue[0]",
+    "[x for x in (1, 2)]",
+    "lambda: 1",
+    "'a' * 9",
+    "f'{revenue}'",
+    "open('/etc/passwd')",
+    "eval('1')",
+    "(revenue := 5)",
+    "revenue if True else cost",
+    "{1: 2}",
+    "print(revenue)",
+    "revenue @ cost",
+    "~revenue",
+    "revenue << 2",
+    "avg(revenue, n=4)",
+    "None",
+])
+def test_nothing_but_arithmetic_parses(hostile):
+    with pytest.raises(FormulaError):
+        run(hostile)
+
+
+def test_a_window_must_be_a_number_written_out():
+    """`avg(x, some_name)` would let a formula choose its own loop
+    length from data."""
+    with pytest.raises(FormulaError):
+        run("avg(revenue, cost)")
+    with pytest.raises(FormulaError):
+        run("avg(revenue, 500)")
+    with pytest.raises(FormulaError):
+        run("cagr(revenue, 0)")
+
+
+def test_long_and_deep_formulas_are_refused_before_evaluation():
+    with pytest.raises(FormulaError):
+        parse("1" + " + 1" * 400)
+    with pytest.raises(FormulaError):
+        parse("")
+    with pytest.raises(FormulaError):
+        parse("(" * 40 + "1" + ")" * 40 + " +" * 300 + " 1")
+
+
+def test_arithmetic_that_blows_up_is_missing_not_an_exception():
+    assert run("10 ** 5000") is None
+    # Exact integer powers are unbounded, so this one would not return.
+    assert run("10 ** 10 ** 10") is None
+    assert run("2 ** 10") == 1024
+    assert run("(0 - 8) ** 0.5") is None
+    assert run("ln(0 - 1)") is None
+    assert run("sqrt(0 - 1)") is None
+
+
+def test_wrong_argument_counts_are_explained():
+    with pytest.raises(FormulaError, match="takes"):
+        run("clip(revenue, 1)")
+    with pytest.raises(FormulaError):
+        run("avg()")
+
+
+def test_every_function_is_documented_for_the_reader():
+    documented = " ".join(signature for signature, _ in FUNCTION_HELP)
+    for name in FUNCTIONS - {"na", "now"}:
+        assert f"{name}(" in documented, f"{name}() is not in the help"
+
+
+def test_names_in_lists_inputs_and_not_functions():
+    assert names_in(parse("avg(margin, 3) + price / pos(cost)")) == {
+        "margin", "price", "cost",
+    }

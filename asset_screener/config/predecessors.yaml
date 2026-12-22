@@ -1,0 +1,19 @@
+# A company whose filing history sits under an earlier SEC registration.
+#
+# A reorganisation into a new holding company gives the filer a new CIK,
+# and the SEC's record under the new one starts on the day it was created.
+# ExxonMobil Holdings Corp has facts from July 2026 and nothing before;
+# a century of Exxon is under the old registration. Without this file the
+# screen reported one of the largest companies in the universe as having
+# no fiscal years at all - every criterion blank, and nothing to say why.
+#
+# Each entry is checked at build time: the predecessor's SEC record is
+# fetched and its name printed beside the current one, so a wrong CIK
+# here is visible in the build log rather than silently merged.
+#
+# Only genuine successors belong here. A spin-off is a new company with a
+# short history, and that short history is the truth.
+
+XOM: [34088]        # Exxon Mobil Corp
+BLK: [1364742]      # BlackRock, Inc., before the 2024 holding-company step
+BG: [1144519]       # Bunge Ltd, before the move to Switzerland

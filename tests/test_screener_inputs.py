@@ -1,0 +1,151 @@
+"""What a reader pastes or uploads: holdings, data files, the passphrase.
+
+All three arrive from a box on a page, so all three are read as if
+somebody were trying to break them.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from asset_screener import gate
+from asset_screener.portfolio import (
+    normalise_ticker, parse_holdings, read_portfolio,
+)
+from asset_screener.scoring import Pick, Recipe
+from asset_screener.uploads import MAX_BYTES, read_columns, slug
+from tests.test_screener_scoring import panel
+
+UNIVERSE = {"AAPL", "MSFT", "JPM", "BRK-B"}
+
+
+def test_holdings_with_sizes_are_normalised_to_weights():
+    out = parse_holdings("AAPL 30\nMSFT, 10\nJPM\t10", UNIVERSE)
+    assert out.weights == {"AAPL": 0.6, "MSFT": 0.2, "JPM": 0.2}
+
+
+def test_a_bare_list_is_equally_weighted():
+    out = parse_holdings("AAPL, MSFT, JPM", UNIVERSE)
+    assert list(out.weights.values()) == pytest.approx([1 / 3] * 3)
+
+
+def test_sizes_on_only_some_lines_are_not_guessed_at():
+    out = parse_holdings("AAPL 50\nMSFT\nJPM", UNIVERSE)
+    assert list(out.weights.values()) == pytest.approx([1 / 3] * 3)
+
+
+def test_share_classes_are_read_however_they_are_written():
+    for written in ("BRK.B", "BRK-B", "BRK/B", "brk.b", "$BRK.B"):
+        assert normalise_ticker(written) == "BRK-B"
+    assert "BRK-B" in parse_holdings("BRK.B 5", UNIVERSE).weights
+
+
+def test_percent_signs_dollars_and_commas_are_sizes():
+    out = parse_holdings("AAPL,75%\nMSFT,$1,000", UNIVERSE)
+    assert out.weights["AAPL"] == pytest.approx(75 / 76)
+
+
+def test_a_name_on_two_lines_is_one_position():
+    out = parse_holdings("AAPL 10\nAAPL 30\nJPM 40", UNIVERSE)
+    assert out.weights == {"AAPL": 0.5, "JPM": 0.5}
+
+
+def test_names_outside_the_universe_are_reported_not_dropped_silently():
+    out = parse_holdings("AAPL 1\nZZZZ 1\n<script> 1", UNIVERSE)
+    assert out.unknown == ["ZZZZ"]
+    assert out.rejected == ["<script>"]
+    assert list(out.weights) == ["AAPL"]
+
+
+def test_a_header_row_and_blank_lines_are_ignored():
+    out = parse_holdings("ticker,weight\n\nAAPL,1\n\n", UNIVERSE)
+    assert list(out.weights) == ["AAPL"] and not out.rejected
+
+
+def test_nothing_usable_is_an_empty_portfolio_not_an_error():
+    assert parse_holdings("", UNIVERSE).weights == {}
+    assert parse_holdings("???\n!!!", UNIVERSE).weights == {}
+
+
+def test_a_portfolio_is_scored_against_the_market_not_against_itself():
+    p = panel({"q": {"A": 10, "B": 20, "C": 30, "D": 40, "E": 50}})
+    holdings = parse_holdings("A 1\nE 3", {"A", "B", "C", "D", "E"})
+    reading = read_portfolio(p, Recipe(picks=[Pick("q")]), holdings)
+    rows = reading.result.by_ticker()
+    assert rows["E"].score == 90.0 and rows["A"].score == 10.0
+    assert reading.score == pytest.approx(0.25 * 10 + 0.75 * 90)
+    assert reading.exposures["q"] == pytest.approx(70.0)
+    assert reading.weakest == ["A"]
+
+
+# ----------------------------------------------------------------- uploads
+
+def test_each_numeric_column_becomes_a_column_of_values():
+    raw = b"ticker,My Score,Note\nAAPL,7.5,good\nMSFT,3,bad\nNOPE,9,x\n"
+    columns, problems = read_columns(raw, UNIVERSE)
+    assert columns == {"My Score": {"AAPL": 7.5, "MSFT": 3.0}}
+    assert any("outside the universe" in p for p in problems)
+
+
+def test_a_byte_order_mark_and_formatting_do_not_break_the_read():
+    raw = "\ufeffticker,pct,usd\nBRK.B,12%,\"$1,250\"\n".encode("utf-8")
+    columns, _ = read_columns(raw, UNIVERSE)
+    assert columns == {"pct": {"BRK-B": 12.0}, "usd": {"BRK-B": 1250.0}}
+
+
+@pytest.mark.parametrize("raw, words", [
+    (b"", "empty"),
+    (b"ticker\nAAPL\n", "at least one column"),
+    (b"\xff\xfe\x00bad", "UTF-8"),
+    (b"x" * (MAX_BYTES + 1), "larger"),
+])
+def test_unreadable_files_are_refused_in_words(raw, words):
+    columns, problems = read_columns(raw, UNIVERSE)
+    assert columns == {} and any(words in p for p in problems)
+
+
+def test_cells_that_are_not_finite_numbers_are_skipped():
+    raw = b"ticker,v\nAAPL,nan\nMSFT,inf\nJPM,=1+1\nBRK-B,4\n"
+    columns, _ = read_columns(raw, UNIVERSE)
+    assert columns == {"v": {"BRK-B": 4.0}}
+
+
+def test_a_column_name_becomes_a_safe_identifier():
+    assert slug("My Score (2026)!") == "my_score_2026"
+    assert slug("9 lives") == "c_9_lives"
+    assert slug("<script>alert(1)</script>") == "script_alert_1_script"
+    assert slug("   ") == ""
+    assert len(slug("x" * 200)) == 40
+    assert slug("__import__").isidentifier()
+
+
+# -------------------------------------------------------------------- gate
+
+def test_the_passphrase_is_compared_whatever_characters_arrive():
+    assert gate.matches("open-sesame", "open-sesame")
+    assert gate.matches("  open\u2013sesame ", "open-sesame"), "a mail client's dash"
+    assert not gate.matches("open-sesam", "open-sesame")
+    assert not gate.matches("caf\u00e9", "open-sesame"), "no exception on an accent"
+    assert not gate.matches("", "open-sesame")
+
+
+def test_the_delay_doubles_and_stops_at_a_ceiling():
+    assert [gate.delay_for(n) for n in range(6)] == [0, 0, 0, 1, 2, 4]
+    assert gate.delay_for(40) == gate.MAX_DELAY
+
+
+def test_the_url_token_is_a_digest_and_not_the_passphrase():
+    token = gate.unlock_token("open-sesame")
+    assert len(token) == 32 and "open" not in token
+    assert token != gate.unlock_token("open-sesamf")
+    assert gate.unlock_token("") == ""
+
+
+def test_the_two_products_gates_do_not_open_each_other():
+    """One passphrase, two apps: a token lifted from one URL must not be
+    a key to the other."""
+    import hmac
+
+    researcher = hmac.new(b"open-sesame", b"asset-researcher-gate-v1",
+                          "sha256").hexdigest()[:32]
+    assert gate.unlock_token("open-sesame") != researcher
