@@ -65,10 +65,21 @@ def test_every_scalar_is_read_by_a_criterion():
     assert set(SCALARS) <= used, sorted(set(SCALARS) - used)
 
 
-def test_not_for_names_real_statement_models():
+def test_not_for_names_real_statement_models_or_sectors():
+    from asset_screener.sectors import all_sectors
+
     models = {"standard", "financial", "reit", "energy", "biotech"}
+    sectors = {name.lower() for name in all_sectors()}
     for c in LIBRARY.criteria:
-        assert set(c.not_for) <= models, c.id
+        assert set(c.not_for) <= models | sectors, c.id
+
+
+def test_a_criterion_can_be_withheld_from_a_sector():
+    gross_margin = LIBRARY.by_id()["gross_margin"]
+    assert gross_margin.applies_to("standard", "Technology")
+    assert not gross_margin.applies_to("standard", "Utilities")
+    assert not gross_margin.applies_to("energy", "Energy")
+    assert not gross_margin.applies_to("financial", "Financials")
 
 
 def test_a_bank_is_not_asked_for_things_a_bank_does_not_have():

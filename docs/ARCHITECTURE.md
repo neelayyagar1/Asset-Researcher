@@ -595,6 +595,32 @@ Tier C source is attributed as opinion without a prompt change.
 functions, so a fund that formats comps differently changes one module and
 the tests tell them what they broke.
 
+### Reading a filing where the feed lacks it
+
+`companyfacts` is the SEC's extraction of every XBRL fact a company has
+filed, and for some filers it runs months behind the filings. Before
+extraction, `filing_facts.supplement` lists the recent 10-Qs and 10-Ks
+the feed has no fact from, fetches each one's XBRL instance, keeps the
+facts with no dimension attached (the consolidated ones, which is the
+feed's own rule) and appends them to the payload in the feed's shape.
+Nothing downstream can tell them apart, and a filing the feed covers is
+never touched.
+
+### Rules that came from the audit
+
+- A proxy statement (any 14A or 14C form) is not a source of facts.
+- An annual-length figure in a 10-Q that equals a shorter period of the
+  same year, and that an annual report states differently, is dropped.
+- A line item can be a sum of tags (`sums:`), read where every part has
+  a value; a payment can be read as its magnitude (`magnitude:`); a tag
+  can be a fallback, read only when nothing better is filed.
+- Revenue below the operating profit beside it is unknown.
+- Debt absent or fragmentary in the latest quarter falls back to the
+  last year-end; no debt tags plus interest paid in cash is unknown.
+- A trailing figure is not built across a recast, and a year-ago figure
+  is given only when it is trailing too.
+- `not_for` takes sectors as well as statement models.
+
 ### Known limits
 
 Stated because a roadmap that omits them is marketing.
@@ -704,12 +730,21 @@ Price times a filed share count. Four filed things carry a share count
 over EPS) and each is wrong for some filer, so a count is used when any
 other agrees with it within a factor of two. The result is then compared
 with the quote provider's own market value, fetched by the `verify`
-stage: where they agree within a third, or there is no second figure,
+stage: where they agree within 15%, or there is no second figure,
 the screen's own stands; where they do not, the provider's is used. The
 disagreements are filers with share classes or partnership units the
 filed count omits.
 
-### Two checks that are part of the build
+### Three checks that are part of the build
+
+`audit` compares 23 criteria with the quote provider's own computation
+of each, for every company, and prints the companies furthest apart
+(`asset_screener/audit.py` is the comparison; the Data view shows the
+result). It is the check that scales: it found a proxy statement's
+table being read as an income statement, a quarter dated as a year,
+revenue read from one component for banks and landlords, debt read as
+nil where it is stated by segment, and the SEC's fact feed missing two
+quarters for 38 companies.
 
 `verify` compares every market value with the quote provider's.
 `crosscheck` compares annual figures with the series Asset Researcher

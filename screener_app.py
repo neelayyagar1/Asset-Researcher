@@ -20,6 +20,7 @@ import streamlit as st
 
 from asset_researcher.ui import components as shell_ui
 from asset_researcher.ui import theme as shell_theme
+from asset_screener import audit
 from asset_screener import gate as gate_module
 from asset_screener.concepts import load_concepts
 from asset_screener.engine import SessionPanel, build_panel
@@ -77,7 +78,7 @@ if not gate_module.require(st, write, ui.gate(), shell_ui.shell_status):
 
 _STAGES = (
     "facts_built", "quotes_built", "prices_built", "short_interest_built",
-    "insiders_built", "reference_built",
+    "insiders_built", "reference_built", "audit_built",
 )
 
 
@@ -112,9 +113,11 @@ def _load(path: str, version: str):
             for key in (
                 "facts_built", "quotes_built", "prices_built",
                 "short_interest_built", "reference_built", "market_cap_check",
+                "audit_built",
             )
         }
         meta["facts"] = f"{store.fact_count():,}"
+        meta["audit"] = audit.compare(panel.values, store.reference_metrics())
     finally:
         store.close()
     return panel, meta
@@ -1086,7 +1089,7 @@ def view_data() -> None:
         ("Market value check", META.get("market_cap_check") or "Not run",
          "Each company's market value is price times its filed share count, "
          "compared with the quote provider's own figure. Where they differ "
-         "by more than a third - share classes the filed count does not "
+         "by more than 15% - share classes the filed count does not "
          "cover - the provider's is used."),
         ("Price history", f"Built {META.get('prices_built')}"
          if loaded.get("prices") else "Not loaded",
@@ -1100,6 +1103,34 @@ def view_data() -> None:
          "Open-market purchases and sales from Form 4. Built separately; "
          "those criteria are blank until it is."),
     ]))
+    findings = [f for f in META.get("audit") or [] if f.compared]
+    if findings:
+        compared = sum(f.compared for f in findings)
+        agreed = sum(f.agree for f in findings)
+        by_id = PANEL.criteria
+        write(ui.family("Checked against a second provider"))
+        write(ui.note(
+            f"<b>{agreed:,} of {compared:,} figures agree.</b> "
+            f"{len(findings)} criteria that the quote provider also "
+            "publishes, compared company by company on "
+            f"{ui.text(META.get('audit_built') or 'the last build')}. The "
+            "provider is not the truth - its definitions differ in small "
+            "ways and it is sometimes wrong - but a figure two sources reach "
+            "independently is unlikely to be wrong the same way. The "
+            "companies that part are listed by the build, and every one at "
+            "the top of a list was read by hand."
+        ))
+        write(ui.data_table([
+            (
+                by_id[f.comparison.criterion].label
+                if f.comparison.criterion in by_id else f.comparison.criterion,
+                f"{f.agree} of {f.compared} agree"
+                + (f" · rank {f.rank_correlation:.2f}"
+                   if f.rank_correlation is not None else ""),
+                f.comparison.note or "Same definition on both sides.",
+            )
+            for f in findings
+        ]))
     write(ui.family("What to know before trusting a ranking"))
     write(ui.note(
         "<b>Figures are as filed, mapped by fixed rules.</b> Each line item "
@@ -1112,6 +1143,20 @@ def view_data() -> None:
         "plus the current year to date, less the same period a year "
         "earlier - all three as filed. Where a piece is missing the last "
         "fiscal year is used instead."
+    ))
+    write(ui.note(
+        "<b>Where the SEC's fact feed is behind, the filing is read "
+        "directly.</b> The feed sometimes lacks a company's latest "
+        "quarters for months after they are filed. The build reads those "
+        "filings' own XBRL and stores the consolidated figures exactly as "
+        "the feed's would have been."
+    ))
+    write(ui.note(
+        "<b>Three gross margins are known to be too high.</b> CVS, Yum "
+        "Brands and Waters tag part of their cost of revenue under lines "
+        "the screen does not read as cost. Gross margin is not reported at "
+        "all for utilities and oil producers, whose cost-of-goods tag is "
+        "fuel or purchased product."
     ))
     write(ui.note(
         "<b>Sectors are ours, not GICS.</b> Each company is grouped by the "

@@ -384,6 +384,13 @@ def test_a_market_value_that_leaves_out_half_the_company_is_not_used():
     assert panel.values["pe"]["CO"] == pytest.approx(2400 / 152)
 
 
+def test_a_market_value_short_by_a_fifth_is_a_missing_share_class_not_noise():
+    """Fox: 80% of the provider's figure, and inside the band when the
+    band was a third."""
+    panel = _priced(growing_company(0.0), reference=1250.0)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(1250.0)
+
+
 def test_a_company_with_no_filed_share_count_takes_the_second_opinion():
     facts = [f for f in growing_company(0.0)
              if f.metric not in ("shares_diluted", "eps_diluted")]
@@ -398,3 +405,110 @@ def test_short_interest_is_against_the_whole_companys_shares():
     panel = build_panel(store, LIBRARY, as_of="2026-03-01")
     # 240 shares implied by a 2400 market value at 10, not the 100 filed.
     assert panel.values["short_interest"]["CO"] == pytest.approx(0.10)
+
+
+# ------------------------------------------------ found by the audit
+
+def _without_debt(growth=0.0):
+    return [f for f in growing_company(growth) if f.metric != "debt_long_incl_current"]
+
+
+def _value(facts, criterion, price=10.0):
+    panel = build_panel(store_with({"T": {"facts": facts, "price": price}}),
+                        LIBRARY, as_of="2026-12-01")
+    return panel.values[criterion]["T"]
+
+
+def _quarter(metric, tag, value, end="2026-09-30"):
+    from asset_screener.store import FactRow
+
+    return FactRow(metric, tag, "", end, float(value), "2026-11-01", "q3", "10-Q")
+
+
+def _ytd(metric, tag, year, value):
+    from asset_screener.store import FactRow
+
+    return FactRow(metric, tag, f"{year}-01-01", f"{year}-09-30", float(value),
+                   f"{year}-11-01", f"q3-{year}", "10-Q")
+
+
+def _nine_months():
+    """Three quarters of 2026, the same size as 2025's, so trailing
+    figures equal the year's and every expected value stays readable."""
+    return [
+        _ytd("revenue", "Revenues", 2025, 750), _ytd("revenue", "Revenues", 2026, 750),
+        _quarter("total_equity", "StockholdersEquity", 1000),
+        _quarter("total_assets", "Assets", 2000),
+    ]
+
+
+def test_debt_stated_only_at_the_year_end_is_not_read_as_none():
+    """Caterpillar: $36bn in every 10-K, split by segment in every 10-Q."""
+    assert _value(growing_company(0.0) + _nine_months(), "debt_to_equity") == pytest.approx(0.30)
+
+
+def test_a_quarter_carrying_a_fragment_of_the_debt_gives_way_to_the_year_end():
+    """T-Mobile: $6bn of short-term borrowings in the 10-Q, $86bn in the 10-K."""
+    facts = growing_company(0.0) + _nine_months() + [
+        _quarter("short_borrowings", "ShortTermBorrowings", 20),
+    ]
+    assert _value(facts, "debt_to_equity") == pytest.approx(0.30)
+
+
+def test_a_quarter_that_states_the_debt_is_believed_over_the_year_end():
+    facts = growing_company(0.0) + _nine_months() + [
+        _quarter("debt_long_incl_current", "LongTermDebt", 200),
+    ]
+    assert _value(facts, "debt_to_equity") == pytest.approx(0.20)
+
+
+def test_interest_paid_in_cash_means_the_debt_is_untagged_not_absent():
+    """General Motors tags neither its debt nor its interest expense
+    outside its segments, and pays $6.6bn a year in interest."""
+    from tests.screener_factory import year_fact
+
+    facts = [f for f in _without_debt() if f.metric != "interest_expense"]
+    assert _value(list(facts), "debt_to_equity") == 0.0
+    facts.append(year_fact("interest_paid", "InterestPaidNet", 2025, 66))
+    assert _value(facts, "debt_to_equity") is None
+
+
+def test_convertible_notes_split_between_current_and_long_term_are_added():
+    from asset_screener.store import FactRow
+
+    facts = [f for f in _without_debt() if f.metric != "interest_expense"]
+    for tag, value in (("ConvertibleDebtCurrent", 150), ("ConvertibleDebtNoncurrent", 50)):
+        facts.append(FactRow("debt_convertible", tag, "", "2025-12-31", float(value),
+                             "2026-02-14", "k"))
+    assert _value(facts, "debt_to_equity") == pytest.approx(0.20)
+
+
+def test_dividends_declared_stand_in_where_the_cash_line_is_not_tagged():
+    """Simon Property and Public Storage were reported as paying nothing."""
+    from tests.screener_factory import year_fact
+
+    facts = growing_company(0.0)
+    assert _value(list(facts), "dividend_yield") == 0.0
+    facts.append(year_fact("dividends_declared", "DividendsCommonStockCash", 2025, 40))
+    # 100 shares at 10 is a market value of 1,000.
+    assert _value(facts, "dividend_yield") == pytest.approx(0.04)
+
+
+def test_a_per_share_dividend_is_the_last_resort():
+    from tests.screener_factory import year_fact
+
+    facts = growing_company(0.0) + [
+        year_fact("dps", "CommonStockDividendsPerShareDeclared", 2025, 0.30),
+    ]
+    assert _value(facts, "dividend_yield") == pytest.approx(0.03)
+
+
+def test_gross_margin_is_not_reported_for_a_utility():
+    panel = build_panel(store_with({
+        "UTIL": {"facts": growing_company(0.0), "price": 10.0, "sector": "Utilities"},
+        "TECH": {"facts": growing_company(0.0), "price": 10.0, "sector": "Technology"},
+    }), LIBRARY, as_of="2026-03-01")
+    assert panel.values["gross_margin"]["TECH"] == pytest.approx(0.40)
+    assert panel.values["gross_margin"]["UTIL"] is None
+    assert "UTIL" in panel.not_applicable["gross_margin"]
+    assert panel.values["operating_margin"]["UTIL"] == pytest.approx(0.20)

@@ -169,3 +169,81 @@ def test_a_company_with_no_filed_year_resolves_to_nothing_not_an_error():
     assert f.fiscal_year_ends == []
     assert f.annual("revenue") is None
     assert resolve([], C, "1231").latest_period is None
+
+
+# ------------------------------------------------ found by the audit
+
+def test_a_bank_that_files_no_total_gets_its_two_halves_added():
+    """M&T tags net interest income and noninterest income and never
+    adds them. Its revenue read as its fee income: a seventh of it."""
+    rows = [
+        year_fact("revenue", "RevenueFromContractWithCustomerExcludingAssessedTax", 2025, 1657),
+        year_fact("revenue", "InterestIncomeExpenseNet", 2025, 6948),
+        year_fact("revenue", "NoninterestIncome", 2025, 2742),
+    ]
+    assert resolve(rows, C, "1231").annual("revenue") == 6948 + 2742
+
+
+def test_half_of_a_sum_is_never_read_as_the_whole():
+    rows = [
+        year_fact("revenue", "RevenueFromContractWithCustomerExcludingAssessedTax", 2025, 1657),
+        year_fact("revenue", "InterestIncomeExpenseNet", 2025, 6948),
+    ]
+    assert resolve(rows, C, "1231").annual("revenue") == 1657
+
+
+def test_a_landlords_rent_is_its_revenue():
+    rows = [
+        year_fact("revenue", "RevenueFromContractWithCustomerExcludingAssessedTax", 2025, 13),
+        year_fact("revenue", "OperatingLeaseLeaseIncome", 2025, 1574),
+    ]
+    assert resolve(rows, C, "1231").annual("revenue") == 1574
+
+
+def test_a_payment_filed_with_a_minus_sign_is_read_as_its_size():
+    """Crown Castle files its dividends negative."""
+    rows = [
+        year_fact("revenue", "Revenues", 2024, 900),
+        year_fact("revenue", "Revenues", 2025, 1000),
+        year_fact("dividends_paid", "PaymentsOfDividends", 2024, -260),
+        year_fact("dividends_paid", "PaymentsOfDividends", 2025, -208),
+        fact("revenue", "Revenues", "2025-06-30", 450, start="2025-01-01", form="10-Q"),
+        fact("revenue", "Revenues", "2026-06-30", 560, start="2026-01-01", form="10-Q"),
+        fact("dividends_paid", "PaymentsOfDividends", "2025-06-30", -100, start="2025-01-01", form="10-Q"),
+        fact("dividends_paid", "PaymentsOfDividends", "2026-06-30", -120, start="2026-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("dividends_paid") == 208
+    assert f.current("dividends_paid") == 208 + 120 - 100
+
+
+def test_last_years_comparative_is_found_when_its_date_is_a_few_days_off():
+    """Waters: quarters close on a Saturday, and the 10-K restates them
+    to month-ends. The date exactly a year back lands on a restated
+    quarter that has no year-to-date figure."""
+    rows = [
+        year_fact("revenue", "Revenues", 2024, 2958),
+        year_fact("revenue", "Revenues", 2025, 3165),
+        fact("revenue", "Revenues", "2025-09-27", 2233, start="2025-01-01", form="10-Q"),
+        fact("revenue", "Revenues", "2025-09-27", 800, start="2025-06-29", form="10-Q"),
+        fact("revenue", "Revenues", "2025-09-30", 800, start="2025-07-01",
+             filed="2026-02-23"),
+        fact("revenue", "Revenues", "2026-10-03", 4678, start="2026-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("revenue") == 3165 + 4678 - 2233
+    assert f.basis["revenue"] == "TTM"
+
+
+def test_a_year_under_one_tag_and_quarters_under_another_still_make_twelve_months():
+    """Cummins."""
+    contract = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    rows = [
+        year_fact("revenue", "Revenues", 2024, 34102),
+        year_fact("revenue", "Revenues", 2025, 33670),
+        fact("revenue", contract, "2025-09-30", 25134, start="2025-01-01", form="10-Q"),
+        fact("revenue", contract, "2026-09-30", 27293, start="2026-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("revenue") == 33670 + 27293 - 25134
+    assert f.basis["revenue"] == "TTM"

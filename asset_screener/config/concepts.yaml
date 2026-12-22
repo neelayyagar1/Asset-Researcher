@@ -36,10 +36,30 @@ items:
     tags:
       - Revenues
       - RevenueFromContractWithCustomerExcludingAssessedTax
-      - RevenueFromContractWithCustomerIncludingAssessedTax
       - SalesRevenueNet
       - RevenuesNetOfInterestExpense
       - SalesRevenueGoodsNet
+      # A landlord's rent is lease income, which the revenue standard
+      # excludes by definition. Camden tags $1.57bn of it and $13m of
+      # contract revenue, and with only the tags above its top line was
+      # the $13m: a price-to-sales of 660 and a 7,485% net margin.
+      - OperatingLeaseLeaseIncome
+      - OperatingLeasesIncomeStatementLeaseRevenue
+    # A bank that files no total. M&T and Huntington tag net interest
+    # income and noninterest income and never add them up, so their
+    # revenue read as fee income alone - a seventh of the real figure.
+    # Net of interest expense, which is what a bank itself calls revenue;
+    # a data vendor quoting gross interest income will show a larger one.
+    sums:
+      - [InterestIncomeExpenseNet, NoninterestIncome]
+    # Revenue with the excise tax a tobacco or drinks company collects for
+    # the government still in it. Philip Morris filed both until 2022 -
+    # $80.7bn with, $31.8bn without - and only the second since. Taking
+    # the larger read its revenue as halving in 2023, and its five-year
+    # growth as minus twelve percent a year. Read only when the figure
+    # without the tax is not filed.
+    fallbacks:
+      - RevenueFromContractWithCustomerIncludingAssessedTax
   cogs:
     label: Cost of revenue
     kind: flow
@@ -80,6 +100,14 @@ items:
       - InterestExpenseOperating
       - InterestExpenseDebt
       - InterestAndDebtExpense
+  interest_paid:
+    label: Interest paid
+    kind: flow
+    unit: USD
+    magnitude: true
+    tags:
+      - InterestPaidNet
+      - InterestPaid
   pretax_income:
     label: Income before taxes
     kind: flow
@@ -140,6 +168,7 @@ items:
     label: Capital expenditure
     kind: flow
     unit: USD
+    magnitude: true
     tags:
       - PaymentsToAcquirePropertyPlantAndEquipment
       - PaymentsToAcquireProductiveAssets
@@ -167,14 +196,26 @@ items:
     label: Dividends paid
     kind: flow
     unit: USD
+    magnitude: true
     tags:
       - PaymentsOfDividends
       - PaymentsOfDividendsCommonStock
       - PaymentsOfOrdinaryDividends
+  dividends_declared:
+    label: Dividends declared
+    kind: flow
+    unit: USD
+    magnitude: true
+    tags:
+      - DividendsCommonStockCash
+      - DividendsCommonStock
+      - DividendsCash
+      - Dividends
   buybacks:
     label: Share repurchases
     kind: flow
     unit: USD
+    magnitude: true
     tags:
       - PaymentsForRepurchaseOfCommonStock
       - PaymentsForRepurchaseOfEquity
@@ -368,9 +409,20 @@ items:
     label: Convertible notes
     kind: stock
     unit: USD
+    # The larger of any one statement of it, or a current part and a
+    # non-current part added together. Palo Alto's notes moved to current
+    # as they neared maturity, and DoorDash tags only the long-term form.
+    pick: max
     tags:
       - ConvertibleNotesPayable
       - ConvertibleDebt
+      - ConvertibleLongTermNotesPayable
+      - ConvertibleDebtNoncurrent
+      - ConvertibleNotesPayableCurrent
+      - ConvertibleDebtCurrent
+    sums:
+      - [ConvertibleNotesPayableCurrent, ConvertibleLongTermNotesPayable]
+      - [ConvertibleDebtCurrent, ConvertibleDebtNoncurrent]
   total_equity:
     label: Shareholders' equity
     kind: stock

@@ -67,6 +67,77 @@ class Extracted:
     fiscal_year_ends: list[str] = field(default_factory=list)
 
 
+def is_proxy(form: str) -> bool:
+    """A proxy statement, in any of its preliminary or definitive forms.
+
+    Since 2022 a proxy carries a pay-versus-performance table tagged in
+    XBRL, and the table states net income under the same tag the income
+    statement uses - in the table's own units. Arista's read 3,511 where
+    its 10-K reads 3,511,400,000. It is filed two months after the annual
+    report, so "the latest filing wins" preferred it, and a company
+    earning three and a half billion dollars was ranked on three and a
+    half thousand. Financial statements are in periodic reports; a proxy
+    is not a source for them.
+    """
+    form = form.upper().replace(" ", "")
+    return "14A" in form or "14C" in form
+
+
+def _part_year_values(raw_facts: list[dict]) -> set[tuple[str, str, float]]:
+    """(start, end, value) of every period under a tag shorter than a year."""
+    out = set()
+    for raw in raw_facts:
+        start, end, value = raw.get("start"), raw.get("end"), raw.get("val")
+        if not start or not end or value is None:
+            continue
+        days = duration_days(start, end)
+        if days is not None and 0 < days < ANNUAL_MIN_DAYS:
+            out.add((start, end, float(value)))
+    return out
+
+
+def _is_part_of(
+    start: str, end: str, value, part_years: set[tuple[str, str, float]]
+) -> bool:
+    """Is this year-long figure exactly a shorter period inside that year?"""
+    days = duration_days(start, end)
+    if days is None or days < ANNUAL_MIN_DAYS:
+        return False
+    return any(
+        part_value == float(value) and start <= part_start and part_end <= end
+        for part_start, part_end, part_value in part_years
+    )
+
+
+def _drop_mislabelled(raws: list[dict], mislabelled: set[int]) -> list[dict]:
+    """Drop a quarter that a quarterly report dated as a full year.
+
+    Comfort Systems' 10-Q for March 2026 gives its prior-year comparative
+    column the dates of the whole of 2025. Every line of the income
+    statement says the year was a fifth of what the 10-K reported, and
+    because the 10-Q was filed later, it won: revenue fell 80% overnight
+    and the company dropped to the bottom of every growth ranking.
+
+    A 10-Q can restate a year - Ameriprise and Elevance did, for a new
+    accounting standard, and RTX after a spin-off - so a later quarterly
+    figure is not wrong for being different. It is dropped only when it
+    is exactly the figure the same tag carries for a shorter period of
+    that year, and an annual report states the year differently.
+    """
+    suspects = [raw for raw in raws if id(raw) in mislabelled]
+    if not suspects:
+        return raws
+    annual_values = {
+        float(raw["val"]) for raw in raws
+        if raw.get("form", "").startswith(("10-K", "20-F", "40-F"))
+    }
+    return [
+        raw for raw in raws
+        if id(raw) not in mislabelled
+        or not (annual_values - {float(raw["val"])})
+    ]
+
+
 def _is_currency(unit: str) -> bool:
     return len(unit) == 3 and unit.isalpha() and unit.isupper()
 
@@ -109,24 +180,36 @@ def extract_facts(
     recent_cutoff = (today - timedelta(days=int(RECENT_YEARS * 365.25))).isoformat()
 
     staged: dict[tuple[str, str, str, str], list[dict]] = {}
+    # Annual-length figures in a quarterly report that are, to the
+    # dollar, a quarter of the same year. See `_drop_mislabelled`.
+    mislabelled: set[int] = set()
     year_ends: set[str] = set()
 
     for concept in concepts.values():
         tags = taxonomies.get(concept.taxonomy, {})
-        for tag in concept.tags:
+        for tag in concept.stored_tags:
             entry = tags.get(tag)
             if not entry:
                 continue
             raw_facts, refused = _unit_facts(entry.get("units", {}), concept.unit)
             if refused and not out.foreign_currency:
                 out.foreign_currency = refused
+            part_years = _part_year_values(raw_facts) if concept.is_duration else set()
             for raw in raw_facts:
                 end = raw.get("end")
                 value = raw.get("val")
                 filed = raw.get("filed")
                 if not end or value is None or not filed:
                     continue
+                if is_proxy(raw.get("form", "")):
+                    continue
                 start = raw.get("start") or ""
+                if (
+                    start
+                    and raw.get("form", "").startswith("10-Q")
+                    and _is_part_of(start, end, value, part_years)
+                ):
+                    mislabelled.add(id(raw))
                 if concept.is_duration:
                     if not start:
                         continue
@@ -155,6 +238,7 @@ def extract_facts(
         # bulk of the instants and nothing reads them.
         if not start and end < recent_cutoff and end not in year_ends:
             continue
+        raws = _drop_mislabelled(raws, mislabelled)
         raws.sort(key=lambda r: (r["filed"], r.get("accn", "")))
         last_value = None
         for raw in raws:

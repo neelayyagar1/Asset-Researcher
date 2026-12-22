@@ -92,7 +92,9 @@ class Panel:
         values: dict[str, float | None] = {}
         skipped: set[str] = set()
         for ticker, view in self.views.items():
-            if not criterion.applies_to(view.company.statement_model):
+            if not criterion.applies_to(
+                    view.company.statement_model, view.company.sector
+                ):
                 skipped.add(ticker)
                 values[ticker] = None
                 continue
@@ -196,7 +198,9 @@ class SessionPanel:
         self._scopes.clear()
         try:
             for ticker, view in self.views.items():
-                if not criterion.applies_to(view.company.statement_model):
+                if not criterion.applies_to(
+                    view.company.statement_model, view.company.sector
+                ):
                     skipped.add(ticker)
                     values[ticker] = None
                     continue

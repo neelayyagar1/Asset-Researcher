@@ -43,6 +43,9 @@ from asset_screener.store import FactRow
 # within a tolerance rather than by subtracting 365 days and hoping.
 _PERIOD_TOLERANCE_DAYS = 12
 _STALE_BALANCE_DAYS = 130
+# A year whose figure a later filing moved by more than this was recast,
+# not corrected: a spin-off, a merger of entities, a new standard.
+_RESTATED = 0.05
 
 # What anchors "the latest period": the three statements' top lines. A
 # company is as current as the newest period any of them reports.
@@ -122,6 +125,22 @@ class _Facts:
             held = latest.get(key)
             if held is None or (row.filed, row.accn) > (held.filed, held.accn):
                 latest[key] = row
+        first: dict[tuple[str, str, str, str], FactRow] = {}
+        for row in rows:
+            key = (row.metric, row.tag, row.start, row.end)
+            held = first.get(key)
+            if held is None or (row.filed, row.accn) < (held.filed, held.accn):
+                first[key] = row
+        # (metric, tag, start, end) -> when the standing value was filed,
+        # for the periods whose value was materially restated.
+        self.restated: dict[tuple[str, str, str, str], str] = {
+            key: row.filed
+            for key, row in latest.items()
+            if abs(row.value - first[key].value) > _RESTATED * abs(first[key].value)
+        }
+        self.filed: dict[tuple[str, str, str, str], str] = {
+            key: row.filed for key, row in latest.items()
+        }
         # metric -> tag -> [(start, end, value)]
         self.by_tag: dict[str, dict[str, list[tuple[str, str, float]]]] = {}
         self.rows = list(latest.values())
@@ -133,10 +152,32 @@ class _Facts:
 
 def _pick(concept: Concept, per_tag: dict[str, float]) -> float | None:
     """One value from the tags that carry one for this period."""
+    value = _pick_signed(concept, per_tag)
+    if value is not None and concept.magnitude:
+        return abs(value)
+    return value
+
+
+def _pick_signed(concept: Concept, per_tag: dict[str, float]) -> float | None:
+    value = _pick_main(concept, per_tag)
+    if value is None:
+        for tag in concept.fallbacks:
+            if tag in per_tag:
+                return per_tag[tag]
+    return value
+
+
+def _pick_main(concept: Concept, per_tag: dict[str, float]) -> float | None:
     if not per_tag:
         return None
     if concept.pick == "max":
-        return max(per_tag.values())
+        candidates = [per_tag[tag] for tag in concept.tags if tag in per_tag]
+        candidates += [
+            sum(per_tag[tag] for tag in group)
+            for group in concept.sums
+            if all(tag in per_tag for tag in group)
+        ]
+        return max(candidates) if candidates else None
     for tag in concept.tags:
         if tag in per_tag:
             return per_tag[tag]
@@ -195,12 +236,50 @@ def _year_to_date(
     entries: list[tuple[str, str, float]], year_start_after: str, end: str
 ) -> float | None:
     """The fact running from just after a fiscal year-end to `end`."""
+    found = _year_to_date_period(entries, year_start_after, end)
+    return found[2] if found else None
+
+
+def _year_to_date_period(
+    entries: list[tuple[str, str, float]], year_start_after: str, end: str
+) -> tuple[str, str, float] | None:
     for start, fact_end, value in entries:
         if fact_end != end or not start:
             continue
         if _days_between(start, _shift(year_start_after, 1)) <= _PERIOD_TOLERANCE_DAYS:
-            return value
+            return start, fact_end, value
     return None
+
+
+def _year_to_date_near(
+    entries: list[tuple[str, str, float]], year_start_after: str, target: str
+) -> float | None:
+    """As `_year_to_date`, for the period ending nearest `target`.
+
+    Last year's comparative does not end on a date that can be computed.
+    Waters closes its quarters on a Saturday - 27 September 2025, then 3
+    October 2026 - and its 10-K restates the same quarters to calendar
+    month-ends. Looking for the one exact date a year before the latest
+    quarter found the calendar restatement, which has no year-to-date
+    figure, and the company fell back to its last annual report.
+    """
+    found = _year_to_date_period_near(entries, year_start_after, target)
+    return found[2] if found else None
+
+
+def _year_to_date_period_near(
+    entries: list[tuple[str, str, float]], year_start_after: str, target: str
+) -> tuple[str, str, float] | None:
+    best: tuple[int, tuple[str, str, float]] | None = None
+    for start, fact_end, value in entries:
+        if not start:
+            continue
+        if _days_between(start, _shift(year_start_after, 1)) > _PERIOD_TOLERANCE_DAYS:
+            continue
+        gap = _days_between(fact_end, target)
+        if gap <= _PERIOD_TOLERANCE_DAYS and (best is None or gap < best[0]):
+            best = (gap, (start, fact_end, value))
+    return best[1] if best else None
 
 
 def _nearest(candidates: list[str], target: str) -> str | None:
@@ -230,21 +309,66 @@ def _trailing_twelve_months(
         return _annual_value(facts, concept, anchor), "FY"
     if len(done) >= 2 and prior_anchor is not None:
         per_tag: dict[str, float] = {}
+        bases: dict[str, float] = {}
+        this_years: dict[str, float] = {}
+        that_years: dict[str, float] = {}
         for tag, entries in facts.by_tag.get(concept.name, {}).items():
-            base = next(
-                (v for s, e, v in entries
+            year = next(
+                ((s, e, v) for s, e, v in entries
                  if e == last_year and s and is_annual(s, e)),
                 None,
             )
+            earlier = _year_to_date_period_near(
+                entries, done[-2], _shift(anchor, -365)
+            )
+            if year and earlier and _recast_between(facts, concept.name, tag, year, earlier):
+                return _annual_value(facts, concept, last_year), "FY"
+            base = year[2] if year else None
             this_year = _year_to_date(entries, last_year, anchor)
-            that_year = _year_to_date(entries, done[-2], prior_anchor)
+            that_year = earlier[2] if earlier else None
+            if base is not None:
+                bases[tag] = base
+            if this_year is not None:
+                this_years[tag] = this_year
+            if that_year is not None:
+                that_years[tag] = that_year
             if base is None or this_year is None or that_year is None:
                 continue
             per_tag[tag] = base + this_year - that_year
         value = _pick(concept, per_tag)
         if value is not None:
             return value, "TTM"
+        # No single tag carries all three periods. Cummins reports its
+        # year under one revenue tag and its quarters under another, and
+        # was held at last December's figures for that reason. Each
+        # period is then read by the same rule that reads an annual
+        # figure - the concept's own choice among the tags present.
+        parts = [_pick(concept, group) for group in (bases, this_years, that_years)]
+        if all(part is not None for part in parts):
+            return parts[0] + parts[1] - parts[2], "TTM"
     return _annual_value(facts, concept, last_year), "FY"
+
+
+def _recast_between(
+    facts: _Facts, metric: str, tag: str,
+    year: tuple[str, str, float], earlier: tuple[str, str, float],
+) -> bool:
+    """Was the year recast after its own part-year was last stated?
+
+    A trailing figure is a year, plus this year to date, less last year
+    to the same date. The last two must describe the same company as the
+    first. DuPont spun off its electronics business in November 2025 and
+    its next 10-K restated 2024 from $12.4bn of revenue to $6.7bn - but
+    no filing ever restated the first nine months of 2024, so the
+    twelve months to September 2025 came out as the new 2024, plus the
+    new 2025 to date, less nine months of the OLD company: $3.6bn, and
+    a reported revenue growth of 95%. Where the year was recast later
+    than its part-year was last filed, there is no trailing figure to
+    give, and none is given.
+    """
+    recast = facts.restated.get((metric, tag, year[0], year[1]))
+    stated = facts.filed.get((metric, tag, earlier[0], earlier[1]))
+    return bool(recast and stated and recast > stated)
 
 
 def _balance(
@@ -355,6 +479,12 @@ def resolve(
                 value, basis = _trailing_twelve_months(
                     facts, concept, anchor, out.fiscal_year_ends, prior
                 )
+                # Twelve months to September against a calendar year is
+                # not a year's change. Where today's figure is trailing
+                # and the year-ago one could only be a fiscal year, the
+                # year-ago figure is left out and growth is blank.
+                if years_back == 1 and basis == "FY" and out.basis.get(concept.name) == "TTM":
+                    value = None
             elif concept.kind == "average":
                 value = _latest_average(facts, concept, anchor)
                 basis = "MRQ"

@@ -28,6 +28,7 @@ is two thirds of the raw data.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -88,6 +89,12 @@ CREATE TABLE IF NOT EXISTS market_reference (
     market_cap REAL NOT NULL,
     as_of TEXT NOT NULL,
     source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reference_metrics (
+    ticker TEXT PRIMARY KEY,
+    as_of TEXT NOT NULL,
+    source TEXT NOT NULL,
+    payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS prices (
     ticker TEXT NOT NULL,
@@ -363,6 +370,27 @@ class Store:
             row["ticker"]: row["market_cap"]
             for row in self._db.execute(
                 "SELECT ticker, market_cap FROM market_reference"
+            ).fetchall()
+        }
+
+    def set_reference_metrics(
+        self, ticker: str, metrics: dict, as_of: str, source: str
+    ) -> None:
+        """A second provider's own figures, kept only to audit ours."""
+        with self.transaction() as db:
+            db.execute(
+                "INSERT INTO reference_metrics (ticker, as_of, source, payload) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(ticker) DO UPDATE SET "
+                "as_of = excluded.as_of, source = excluded.source, "
+                "payload = excluded.payload",
+                (ticker, as_of, source, json.dumps(metrics, sort_keys=True)),
+            )
+
+    def reference_metrics(self) -> dict[str, dict]:
+        return {
+            row["ticker"]: json.loads(row["payload"])
+            for row in self._db.execute(
+                "SELECT ticker, payload FROM reference_metrics"
             ).fetchall()
         }
 

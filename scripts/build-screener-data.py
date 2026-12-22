@@ -6,6 +6,7 @@
     python scripts/build-screener-data.py short      # FINRA short interest
     python scripts/build-screener-data.py insiders   # Form 4s, a few hours
     python scripts/build-screener-data.py verify     # check market values
+    python scripts/build-screener-data.py audit      # 23 figures vs a second provider
     python scripts/build-screener-data.py crosscheck # against the researcher
 
 Each stage is independent and resumable: a company already ingested
@@ -35,6 +36,7 @@ from asset_screener.concepts import load_concepts  # noqa: E402
 from asset_screener.ingest import (  # noqa: E402
     extract_facts, extract_filings, extract_identity,
 )
+from asset_screener.filing_facts import supplement  # noqa: E402
 from asset_screener.sectors import sector_for  # noqa: E402
 from asset_screener.store import CompanyRow, Store  # noqa: E402
 from asset_screener.universe import load_predecessors, load_universe  # noqa: E402
@@ -54,6 +56,10 @@ def stage_facts(store: Store, args) -> int:
     settings = get_settings()
     client = EdgarClient(settings)
     concepts = load_concepts()
+    wanted = {
+        (concept.taxonomy, tag)
+        for concept in concepts.values() for tag in concept.stored_tags
+    }
     today = date.today()
     done = {c.cik: c for c in store.companies()}
     universe = _selected(args)
@@ -77,6 +83,12 @@ def stage_facts(store: Store, args) -> int:
             print(f"[{index}/{len(universe)}] {ticker}: {problem}", flush=True)
             continue
         identity = extract_identity(submissions)
+        filings, earliest = extract_filings(submissions)
+        for line in supplement(
+            payload, filings, cik, wanted, today,
+            client.fetch_json, client.fetch_bytes,
+        ):
+            print(f"{ticker}: {line}", flush=True)
         extracted = extract_facts(payload, concepts, today)
         for former in predecessors.get(ticker, []):
             former_padded = cik_to_padded(former)
@@ -103,7 +115,6 @@ def stage_facts(store: Store, args) -> int:
                 flush=True,
             )
             extracted.facts.extend(earlier.facts)
-        filings, earliest = extract_filings(submissions)
         store.upsert_company(CompanyRow(
             cik=cik, ticker=ticker,
             name=identity.name or payload.get("entityName", ticker),
@@ -186,7 +197,7 @@ def stage_verify(store: Store, args) -> int:
     price and a FILED share count, because that is the only version
     whose inputs can each be traced. This stage asks the quote provider
     for its own figure, stores it, and lists every company where the two
-    differ by more than a third.
+    differ by more than 15%.
 
     The stored figure is what the screen falls back on for exactly those
     companies (see `market_cap` in criteria.yaml): they are almost all
@@ -227,14 +238,14 @@ def stage_verify(store: Store, args) -> int:
             continue
         if ours is None:
             alone.append(ticker)
-        elif 0.67 < ours / theirs < 1.5:
+        elif 0.85 < ours / theirs < 1.18:
             agree += 1
         else:
             apart.append((ticker, ours / theirs - 1, ours, theirs))
     apart.sort(key=lambda row: -abs(row[1]))
     compared = agree + len(apart) + len(alone)
     print(
-        f"verify: {compared} compared; {agree} agree within a third, "
+        f"verify: {compared} compared; {agree} agree within 15%, "
         f"{len(apart)} differ, {len(alone)} have no filed share count",
         flush=True,
     )
@@ -252,6 +263,61 @@ def stage_verify(store: Store, args) -> int:
         f"{agree} of {compared} agree; {len(apart) + len(alone)} use the "
         f"provider's figure",
     )
+    return 0
+
+
+def stage_audit(store: Store, args) -> int:
+    """Compare every figure a second provider also publishes, universe-wide.
+
+    `verify` checks one number, market value. This checks twenty-three:
+    multiples, margins, returns on capital, growth, leverage, dividends
+    and the price criteria, each against the quote provider's own
+    computation of the same quantity. It prints, for each, how many
+    companies agree and the ones furthest apart. Those lists are the
+    point: every defect this turned up was a name at the top of one.
+    """
+    from asset_researcher.sources.finnhub import FinnhubClient, FinnhubError
+    from asset_screener.audit import compare
+    from asset_screener.engine import build_panel
+    from asset_screener.library import load_library
+
+    client = FinnhubClient(get_settings())
+    today = date.today().isoformat()
+    universe = _selected(args)
+    for index, (ticker, _) in enumerate(universe, 1):
+        for attempt in range(2):
+            try:
+                metrics = client.get_metrics(ticker.replace("-", "."))
+                break
+            except FinnhubError as problem:
+                if "429" in str(problem) and attempt == 0:
+                    time.sleep(30)
+                    continue
+                print(f"{ticker}: {problem}", flush=True)
+                metrics = {}
+                break
+        if metrics:
+            store.set_reference_metrics(ticker, metrics, today, "Finnhub")
+        if index % 100 == 0:
+            print(f"[{index}/{len(universe)}] audit", flush=True)
+
+    panel = build_panel(store, load_library())
+    findings = compare(panel.values, store.reference_metrics())
+    for finding in findings:
+        c = finding.comparison
+        rank = (
+            f"{finding.rank_correlation:.3f}"
+            if finding.rank_correlation is not None else "n/a"
+        )
+        share = f"{finding.share:.0%}" if finding.share is not None else "n/a"
+        print(
+            f"{c.criterion:18s} {finding.agree:3d} of {finding.compared:3d} "
+            f"agree ({share}), rank correlation {rank}",
+            flush=True,
+        )
+        for ticker, ours, theirs in finding.apart[:8]:
+            print(f"    {ticker:6s} ours {ours:12.4g}   theirs {theirs:12.4g}", flush=True)
+    store.set_meta("audit_built", today)
     return 0
 
 
@@ -351,6 +417,7 @@ def stage_crosscheck(store: Store, args) -> int:
 
 
 STAGES = {
+    "audit": stage_audit,
     "crosscheck": stage_crosscheck,
     "verify": stage_verify,
     "facts": stage_facts,

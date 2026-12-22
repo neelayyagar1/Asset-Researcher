@@ -19,12 +19,31 @@
 #          usd | days | score | count | ratio
 # better:  higher | lower | neutral. Neutral criteria can be filtered and
 #          shown but carry no direction until the reader gives them one.
-# not_for: statement models the criterion does not describe. A bank has no
-#          gross margin and its debt is its raw material, so those are
-#          reported as not applicable rather than as a bad number.
+# not_for: statement models, or sectors in lower case, the criterion does
+#          not describe. A bank has no gross margin and its debt is its
+#          raw material; a utility's or an oil producer's "cost of goods"
+#          tag is its fuel or its purchased product, not its cost of
+#          revenue. Those are reported as not applicable rather than as a
+#          bad number.
 
 derived:
+  # Revenue, where what is filed under it can be the top line. Operating
+  # profit is revenue less costs, so it cannot exceed revenue; a "revenue"
+  # smaller than the operating profit beside it is one component the
+  # filer happened to tag without a dimension. DTE Energy states its
+  # $12bn of revenue by segment only, and the one figure left was $57m
+  # of lease income: a net margin of 2,400%. Where there is no operating
+  # profit to test against, half the net income is the bar - a gain can
+  # lift net income above revenue for a year, but not to twice it.
+  revenue: >-
+    if_(revenue >= greatest(nz(operating_income), 0.5 * nz(net_income)), revenue, na())
   gross_profit: coalesce(gross_profit, revenue - cogs)
+  # The cash-flow line first. Where the filer breaks that line down by
+  # class of holder and tags no total - most REITs, several utilities -
+  # the dividends declared in the equity statement, and failing that the
+  # per-share dividend times the shares. Without the fallbacks Simon
+  # Property and Public Storage were reported as paying nothing.
+  dividends_paid: coalesce(dividends_paid, dividends_declared, dps * shares_now)
   total_liabilities: coalesce(total_liabilities, liabilities_and_equity - total_equity)
   # Debt is filed several ways, and the wrong reading is worse than none.
   #
@@ -54,18 +73,37 @@ derived:
   debt_by_instrument: >-
     nz(debt_notes) + nz(debt_loans) + nz(debt_credit_lines) + nz(debt_secured)
     + nz(debt_convertible) + nz(short_borrowings)
-  debt_reported: greatest(nz(debt_by_maturity), debt_by_instrument)
+  debt_this_quarter: greatest(nz(debt_by_maturity), debt_by_instrument)
+  # Some filers state their debt in one figure only in the annual report
+  # and split it by segment in every 10-Q, and the SEC's fact record
+  # leaves segment-level figures out. Caterpillar is one: $36bn at each
+  # year-end and nothing in between, which read as no debt at all. Where
+  # the latest quarter carries none, the last year-end's stands - up to
+  # nine months old, and far nearer the truth than zero.
+  #
+  # The same holds for a quarter that carries a fragment. T-Mobile tags
+  # $6bn of short-term borrowings in its 10-Q and $86bn of debt in its
+  # 10-K. A company does not repay more than half its debt in nine
+  # months often enough to matter, and a filer that tags less in a 10-Q
+  # is common; so a quarter under half the year-end is read as
+  # incomplete, and the year-end stands.
+  debt_reported: >-
+    if_(debt_this_quarter >= 0.5 * nz(fy(debt_this_quarter)),
+        debt_this_quarter, fy(debt_this_quarter))
   # The check that remains. Interest expense over debt is an interest
   # rate, and a rate above 15% on these balance sheets means even the
   # larger reading is missing most of the debt; the debt is then UNKNOWN,
   # which blanks every criterion built on it rather than ranking the
   # company on a number known to be wrong. Where the filer tags no debt
-  # at all it has none if it also reports no interest expense, and is
-  # unknown if it is paying interest on debt it does not tag.
+  # at all it has none if it also reports no interest - neither as an
+  # expense nor as cash paid - and is unknown if it is paying interest
+  # on debt it does not tag. The cash line matters: General Motors tags
+  # neither its debt nor its interest expense outside its segments, and
+  # was reported as debt-free while paying $6.6bn a year in interest.
   total_debt: >-
     if_(debt_reported > 0,
         if_(nz(interest_expense) / debt_reported < 0.15, debt_reported, na()),
-        if_(nz(interest_expense) == 0, 0, na()))
+        if_(nz(interest_expense) == 0 and nz(fy(interest_paid)) == 0, 0, na()))
   cash_and_investments: cash + nz(short_term_investments)
   net_debt: total_debt - cash_and_investments
   fcf: operating_cash_flow - capex
@@ -117,8 +155,14 @@ derived:
   #
   # Its own figure - a quoted price times a FILED share count - is used
   # wherever the quote provider's independent figure agrees with it
-  # within a third either way, and wherever there is no second figure to
+  # within 15% either way, and wherever there is no second figure to
   # compare. Where the two disagree by more, the provider's is used.
+  #
+  # The band was a third until the audit against the provider's other
+  # figures. A filed count trails buybacks by a point or two, never by
+  # fifteen; Fox at 80% of the provider's figure and Charter at 84% were
+  # inside the old band, each with a share class left out, and every
+  # multiple for them was flattered by that much.
   #
   # That is not a preference for the vendor. The disagreements are a
   # known kind: Visa, Berkshire, Hershey, Blackstone and a dozen more
@@ -129,7 +173,7 @@ derived:
   # direction. The Data screen says how many companies this applies to.
   market_cap: >-
     coalesce(
-      if_(own_market_cap / reference_market_cap > 0.67 and own_market_cap / reference_market_cap < 1.5, own_market_cap, na()),
+      if_(own_market_cap / reference_market_cap > 0.85 and own_market_cap / reference_market_cap < 1.18, own_market_cap, na()),
       reference_market_cap,
       own_market_cap)
   # The share count that market value implies, for anything per share.
@@ -353,7 +397,7 @@ criteria:
     formula: gross_profit / pos(total_assets)
     unit: pct
     better: higher
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Gross profit over total assets (Novy-Marx). It sits high on the income statement, where there is less room for accounting choice than in net income.
   - id: gross_margin
     label: Gross margin
@@ -361,7 +405,7 @@ criteria:
     formula: gross_margin
     unit: pct
     better: higher
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Trailing gross profit over revenue.
   - id: gross_margin_stability
     label: Gross margin variability, 5 years
@@ -369,7 +413,7 @@ criteria:
     formula: std(gross_margin, 5)
     unit: pct
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Standard deviation of gross margin over five fiscal years. A steady margin is a different signal from a high one.
   - id: operating_margin
     label: Operating margin
@@ -915,7 +959,7 @@ criteria:
     formula: market_cap
     unit: usd
     better: neutral
-    description: The quoted price times the latest filed share count. Where the quote provider's own figure differs by more than a third - a company with share classes the filed count does not cover - the provider's is used instead.
+    description: The quoted price times the latest filed share count. Where the quote provider's own figure differs by more than 15% - a company with share classes the filed count does not cover - the provider's is used instead.
   - id: momentum_12_1
     label: Momentum, 12 months less the last
     family: Market

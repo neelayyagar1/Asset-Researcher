@@ -71,8 +71,11 @@ class Criterion:
     origin: str = "library"  # library | formula | upload
     tree: ast.Expression | None = field(default=None, compare=False, repr=False)
 
-    def applies_to(self, statement_model: str) -> bool:
-        return statement_model not in self.not_for
+    def applies_to(self, statement_model: str, sector: str = "") -> bool:
+        return (
+            statement_model not in self.not_for
+            and sector.lower() not in self.not_for
+        )
 
 
 @dataclass(frozen=True)

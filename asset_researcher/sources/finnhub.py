@@ -195,6 +195,21 @@ class FinnhubClient:
             exchange=data.get("exchange"),
         )
 
+    def get_metrics(self, symbol: str) -> dict:
+        """Finnhub's own computed ratios and price statistics for a symbol.
+
+        Verified available on the free tier, 22 December 2026. Returned
+        as served - percentages are in percent, market value in millions
+        - because the one caller is an audit that compares them with
+        figures computed here, and converts each as it reads it.
+        """
+        data = self._get(
+            "/stock/metric", {"symbol": symbol, "metric": "all"},
+            f"metric-{symbol}", _PROFILE_TTL_SECONDS,
+        )
+        metric = data.get("metric") if isinstance(data, dict) else None
+        return metric if isinstance(metric, dict) else {}
+
     def get_peers(self, symbol: str) -> list[str]:
         """Finnhub's curated peer list. Verified available on the free tier.
         Excludes the symbol itself. Peer *quality* is generic (SIC-adjacent),

@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1106 tests, no network, about two minutes. Every fix below was
+1144 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -896,6 +896,7 @@ stage is independent and picks up where it stopped:
     .venv/bin/python scripts/build-screener-data.py prices     # ~100 min
     .venv/bin/python scripts/build-screener-data.py insiders   # a few hours
     .venv/bin/python scripts/build-screener-data.py verify     # second opinion on market values
+    .venv/bin/python scripts/build-screener-data.py audit      # 23 figures against a second provider
     .venv/bin/python scripts/build-screener-data.py crosscheck # against Asset Researcher's engine
 
 It writes `data/screener/screener.db`, about 130 MB, which is public
@@ -1041,13 +1042,86 @@ share counts can be the judge, so a count is believed when any of the
 others agrees with it within a factor of two. The same comparison that
 found the first fault found the second, twenty minutes later.
 
-**Fifteen companies have share classes the filed count does not
-cover.** Visa, Berkshire, Hershey, Blackstone and others: the screen's
-own figure was short by a third to nine tenths, or absent. For those
-fifteen the quote provider's market value is used, and the Data screen
-says so. For the other 485 the screen's own figure - a quoted price
-times a filed share count - stands, and agrees with the provider's
-within a third.
+**Seventeen companies have share classes the filed count does not
+cover.** Visa, Berkshire, Hershey, Blackstone, Fox and others: the
+screen's own figure was short by a fifth to nine tenths, or absent. For
+those seventeen the quote provider's market value is used, and the Data
+screen says so. For the other 483 the screen's own figure - a quoted
+price times a filed share count - stands, and agrees with the
+provider's within 15%. The band was a third until the audit below
+showed Fox and Camden sitting inside it with a class left out.
+
+## The audit, and what it found
+
+You asked why a price jump was left unchecked against a second source.
+It should not have been, and checking one number by hand was the wrong
+size of answer. The quote provider publishes its own version of 23 of
+the screen's criteria, free. `build-screener-data.py audit` now
+compares all 23 for all 500 companies and lists, for each, the
+companies furthest apart. Moderna was the first thing it settled: the
+provider has it up 678% over the year, the screen 694%.
+
+Then it found eleven things that were wrong. Each was the name at the
+top of one of those lists, read by hand, and each has a test.
+
+- **Arista earned $3,511.** A proxy statement's pay-versus-performance
+  table tags net income in the table's own units, under the same tag
+  the income statement uses, two months after the 10-K. The latest
+  filing won. 106 companies had at least one such figure. Proxies are
+  no longer a source.
+- **Comfort Systems' revenue fell 80%.** Its March 2026 10-Q dates the
+  prior-year quarter as the whole of 2025. A figure in a 10-Q that is
+  exactly a quarter of the year it claims to be, and that an annual
+  report contradicts, is dropped.
+- **Banks' revenue was their fee income.** M&T and Huntington tag net
+  interest income and noninterest income and never add them. They are
+  added now. A bank's revenue here is net of interest expense; a vendor
+  quoting it gross will show a larger number, and that is most of the
+  remaining disagreement on price to sales.
+- **Camden's revenue was $13m.** A landlord's rent is lease income,
+  which sits outside the revenue tag by definition.
+- **DTE's revenue was $57m,** once lease income counted - a utility
+  with one stray lease line. Revenue smaller than the operating profit
+  beside it is a component, not a top line, and is now unknown.
+- **Philip Morris shrank 12% a year.** It filed revenue with and
+  without excise tax until 2022 and only without since. The larger was
+  being taken.
+- **Caterpillar, GM and T-Mobile had little or no debt.** They state it
+  whole in the 10-K and by segment in the 10-Q, and the SEC's feed
+  leaves segment figures out. The year-end figure stands where the
+  quarter has none or a fragment; interest paid in cash now counts as
+  evidence of debt that is not tagged.
+- **Crown Castle's dividend yield was minus 6%,** and Simon Property's
+  and Public Storage's were nil. One files the payment negative; the
+  others tag dividends declared, not paid.
+- **Utilities had 86% gross margins.** Their "cost of goods" tag is
+  fuel. Gross margin is not reported for utilities or oil producers.
+- **Waters and Cummins were stuck on last year.** One closes quarters
+  on a Saturday and restates them to month-ends; the other files its
+  year under one revenue tag and its quarters under another. Both now
+  get a trailing figure.
+- **DuPont grew 95%.** After a spin-off its 10-K restated 2024 and no
+  filing restated the first nine months of 2024, so a trailing figure
+  mixed the old company with the new. Where that happens the year-ago
+  figure is left blank.
+
+And one that was not the screen's fault but was the screen's problem:
+**the SEC's own fact feed was missing recent quarters for 38
+companies** - Citigroup had nothing after its 10-K, NextEra, Duke,
+Southern and Prologis nothing after March - though each had filed on
+time. Their trailing figures were six to nine months old beside
+today's price. The build now reads those filings' own XBRL directly:
+59 filings, and the figures land in the store exactly as the feed's
+would have.
+
+After all of it, 9,352 of 10,217 compared figures agree (92%). What is
+left is understood, by category: the provider counts a bank's revenue
+gross, measures 13- and 26-week returns a day or two behind, computes
+beta against a different index over a different window, and is itself
+wrong in places (it has Constellation Energy yielding 4.4%; it pays
+0.6%). Three companies are known to be wrong here and are named on the
+Data screen's note: CVS, Yum and Waters report a gross margin that
+leaves out costs they tag elsewhere.
 
 **A portfolio typed on one line was read as one holding.** "AAPL 20,
 MSFT 15, COST 10" came back as Apple at 100% and the rest discarded
@@ -1075,7 +1149,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 226 tests on the screen, no network, in the main suite. The
+- 271 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
@@ -1088,16 +1162,29 @@ Verified, and how:
   of 445, and five of the eleven misses were a capital-expenditure tag
   the screen's lists lacked - which is what the comparison is for.
   `build-screener-data.py crosscheck` repeats it.
-- **Against the quote provider:** 485 of 500 market values agree within
-  a third. `build-screener-data.py verify` repeats it.
+- **Against the quote provider, market value:** 483 of 500 agree
+  within 15%. `build-screener-data.py verify` repeats it.
+- **Against the quote provider, everything it also publishes:** 23
+  criteria, 500 companies, 9,352 of 10,217 figures agree. See the
+  section above. `build-screener-data.py audit` repeats it, and the
+  Data screen shows the result criterion by criterion.
+- **Price history:** every one-day move over 22% in two years (35 of
+  them) was listed and read. The ones that are public knowledge -
+  Centene, UnitedHealth, Oracle, Synopsys, Fiserv - are on the right
+  days at the right size.
 - All six views were opened in a browser on real data.
 
 Not verified, and worth knowing before you say otherwise:
 
-- **No figure has been checked line by line against a filing** the way
-  Asset Researcher's were. Agreeing with a second engine on six
-  companies is real evidence and is still not that: both read the same
-  XBRL, so a figure a filer tagged wrongly is wrong in both.
+- **The audit covers 23 of 111 criteria.** The other 88 are built
+  from the same line items, so a wrong revenue or net income would have
+  shown; but a criterion with its own inputs - inventory days, the
+  accrual measures, the filing-index counts - has no second source and
+  has been checked only by test and by eye.
+- **Multi-year figures cross spin-offs.** DuPont's 10-K restates three
+  years; its 2022 revenue is still the old company's. A five-year
+  growth rate for a company that has split is not like-for-like, and
+  nothing marks it.
 - **Tag lists miss things.** A filer that tags a line unusually shows a
   blank. Roughly two thirds of the fundamental criteria have a value
   for at least 80% of the companies they apply to; inventory, deferred
@@ -1107,9 +1194,6 @@ Not verified, and worth knowing before you say otherwise:
   about half the universe. Price history is complete: 503 tickers, two
   years, and each price criterion has a value for at least 492 of 500
   companies. The ones without are listings younger than the window.
-- **Moderna's price nearly tripled on 19 August 2026** on forty times
-  its usual volume. It is in the data as served and was not checked
-  against a second source.
 - **Nothing has been tested against history.** No criterion here is
   claimed to predict returns. The library's descriptions cite what the
   literature found; this tool has not reproduced any of it.
