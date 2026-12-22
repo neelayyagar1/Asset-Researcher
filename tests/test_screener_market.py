@@ -229,7 +229,8 @@ def test_without_a_key_the_price_build_stops_and_says_how_to_get_one(monkeypatch
 
 FORM4 = """<?xml version="1.0"?>
 <ownershipDocument>
-  <aff10b5One>{planned}</aff10b5One>
+  <issuer><issuerCik>{issuer}</issuerCik></issuer>
+  <aff10b5One>{planned}</aff10b5One>{joint}
   <reportingOwner>
     <reportingOwnerId><rptOwnerName>{owner}</rptOwnerName></reportingOwnerId>
     <reportingOwnerRelationship>
@@ -243,7 +244,7 @@ FORM4 = """<?xml version="1.0"?>
       <transactionCoding><transactionCode>{code}</transactionCode></transactionCoding>
       <transactionAmounts>
         <transactionShares><value>{shares}</value></transactionShares>
-        <transactionPricePerShare><value>20</value></transactionPricePerShare>
+        <transactionPricePerShare><value>20</value>{noted}</transactionPricePerShare>
         <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
       </transactionAmounts>
       <postTransactionAmounts>
@@ -251,14 +252,18 @@ FORM4 = """<?xml version="1.0"?>
       </postTransactionAmounts>
     </nonDerivativeTransaction>
   </nonDerivativeTable>
+  <footnotes>{footnote}</footnotes>
 </ownershipDocument>"""
 
 
 def _form(owner="Pat Lee", title="Chief Executive Officer", officer=1, director=0,
-          code="P", shares=1000, after=3000, planned=0):
-    return FORM4.format(owner=owner, title=title, officer=officer,
+          code="P", shares=1000, after=3000, planned=0, issuer="0000000007",
+          joint="", footnote=""):
+    note = f'<footnote id="F1">{footnote}</footnote>' if footnote else ""
+    noted = '<footnoteId id="F1"/>' if footnote else ""
+    return FORM4.format(footnote=note, noted=noted, owner=owner, title=title, officer=officer,
                         director=director, code=code, shares=shares,
-                        after=after, planned=planned)
+                        after=after, planned=planned, issuer=issuer, joint=joint)
 
 
 def test_a_form_4_is_read_for_who_what_and_how_much():
@@ -322,10 +327,10 @@ def _store_with_trades(covered_from: str) -> Store:
     store = Store(":memory:")
     store.set_meta("insiders_from:7", covered_from)
     store.replace_insider_transactions(7, [
-        (7, "a1", 0, "2026-01-12", "2026-01-10", "Pat Lee", 1, 0, "CEO", "P", 1, 1000.0, 20.0, 3000.0, 0),
-        (7, "a2", 0, "2026-02-12", "2026-02-10", "Sam Roe", 0, 1, "", "P", 1, 500.0, 22.0, 1500.0, 0),
-        (7, "a3", 0, "2025-09-12", "2025-09-10", "Pat Lee", 1, 0, "CEO", "S", 0, 200.0, 30.0, 2000.0, 0),
-        (7, "a4", 0, "2025-06-12", "2025-06-10", "Kim Poe", 1, 0, "CFO", "M", 1, 900.0, 5.0, 900.0, 0),
+        (7, "a1", 0, "2026-01-12", "2026-01-10", "Pat Lee", 1, 0, "CEO", "P", 1, 1000.0, 20.0, 3000.0, 0, 0),
+        (7, "a2", 0, "2026-02-12", "2026-02-10", "Sam Roe", 0, 1, "", "P", 1, 500.0, 22.0, 1500.0, 0, 0),
+        (7, "a3", 0, "2025-09-12", "2025-09-10", "Pat Lee", 1, 0, "CEO", "S", 0, 200.0, 30.0, 2000.0, 0, 0),
+        (7, "a4", 0, "2025-06-12", "2025-06-10", "Kim Poe", 1, 0, "CFO", "M", 1, 900.0, 5.0, 900.0, 0, 0),
     ])
     return store
 
@@ -345,3 +350,198 @@ def test_an_insider_window_shorter_than_a_year_reports_nothing():
 
 def test_a_company_with_no_insider_build_contributes_no_criteria():
     assert insiders.insider_scalars(Store(":memory:"), 7, date(2026, 3, 1)) == {}
+
+
+# --- What a Form 4 does not say unless it is asked ---
+
+
+def _trade(owner, officer, director, code="S", shares=100.0, price=50.0,
+           day="2026-01-10", accn="x", line=0, title="", reinvested=0):
+    return (7, accn, line, day, day, owner, officer, director, title, code,
+            1 if code == "P" else 0, shares, price, 5000.0, 0, reinvested)
+
+
+def _scalars(rows):
+    store = Store(":memory:")
+    store.set_meta("insiders_from:7", "2025-01-01")
+    store.replace_insider_transactions(7, rows)
+    return insiders.insider_scalars(store, 7, date(2026, 3, 1))
+
+
+def test_a_large_holder_who_is_not_an_insider_is_not_insider_selling():
+    """LS Power sold $2.6bn of NRG it had been paid in a deal. It filed
+    a Form 4 because it held over ten percent; it ran nothing."""
+    out = _scalars([
+        _trade("LS Power Equity Advisors, LLC", 0, 0, shares=16_000_000, price=164.0),
+        _trade("Chung Bruce", 1, 0, shares=20_000, price=155.0, accn="y", title="CFO"),
+    ])
+    assert out["insider_net_value_12m"] == -20_000 * 155.0
+
+
+def test_a_large_holder_buying_is_not_an_insider_buying():
+    out = _scalars([_trade("BERKSHIRE HATHAWAY INC", 0, 0, code="P", shares=7_500_000)])
+    assert out["insider_buyers_12m"] == 0
+    assert out["insider_net_value_12m"] == 0
+    assert out["insider_conviction"] == 0
+
+
+def test_the_same_sale_reported_by_two_joint_filers_is_one_sale():
+    out = _scalars([
+        _trade("SLTA IV (GP), L.L.C.", 0, 1, shares=155_479, price=176.5, accn="a"),
+        _trade("SLTA V (GP), L.L.C.", 0, 1, shares=155_479, price=176.5, accn="b"),
+    ])
+    assert out["insider_net_value_12m"] == -155_479 * 176.5
+
+
+def test_the_same_purchase_reported_jointly_is_one_buyer():
+    out = _scalars([
+        _trade("SANDS RICHARD", 0, 1, code="P", accn="a"),
+        _trade("SANDS ROBERT", 0, 1, code="P", accn="b"),
+    ])
+    assert out["insider_buyers_12m"] == 1
+
+
+def test_two_equal_lots_by_one_person_are_two_lots():
+    out = _scalars([
+        _trade("Pat Lee", 1, 0, accn="a", line=0),
+        _trade("Pat Lee", 1, 0, accn="a", line=1),
+    ])
+    assert out["insider_net_value_12m"] == -2 * 100 * 50.0
+
+
+def test_a_joint_form_is_the_insiders_wherever_they_are_listed():
+    """A fund files first and its partner, a director, second."""
+    fund = (
+        "<reportingOwner><reportingOwnerId><rptOwnerName>Ridge LP"
+        "</rptOwnerName></reportingOwnerId><reportingOwnerRelationship>"
+        "<isTenPercentOwner>1</isTenPercentOwner></reportingOwnerRelationship>"
+        "</reportingOwner>"
+    )
+    rows = insiders.parse_form4(_form(owner="Dana Hill", title="", officer=0,
+                                      director=1, joint=fund))
+    assert rows[0]["owner"] == "Dana Hill"
+    assert rows[0]["is_director"] == 1 and rows[0]["is_officer"] == 0
+
+
+def test_a_reinvested_dividend_filed_as_a_purchase_is_not_a_purchase():
+    """Simon Property's directors, every quarter-end, in the footnote's
+    own words."""
+    rows = insiders.parse_form4(_form(footnote=(
+        "Represents shares of common stock acquired through the reinvestment "
+        "of dividends received on restricted stock awarded to the Reporting "
+        "Person as non-cash compensation."
+    )))
+    assert rows[0]["code"] == "P" and rows[0]["reinvested"] == 1
+    assert insiders.conviction(rows) == 0
+    out = _scalars([_trade("GLASSCOCK LARRY C", 0, 1, code="P", reinvested=1)])
+    assert out["insider_buyers_12m"] == 0 and out["insider_net_value_12m"] == 0
+
+
+def test_a_footnote_about_something_else_leaves_a_purchase_a_purchase():
+    rows = insiders.parse_form4(_form(footnote="The price is a weighted average."))
+    assert rows[0]["reinvested"] == 0 and insiders.conviction(rows) > 0
+
+
+def test_an_older_store_gains_the_new_column_in_place(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.execute(
+        "CREATE TABLE insider_transactions (cik INTEGER NOT NULL, accn TEXT NOT NULL, "
+        "line INTEGER NOT NULL, filed TEXT NOT NULL, transaction_date TEXT NOT NULL, "
+        "owner TEXT NOT NULL, is_officer INTEGER NOT NULL DEFAULT 0, "
+        "is_director INTEGER NOT NULL DEFAULT 0, officer_title TEXT NOT NULL DEFAULT '', "
+        "code TEXT NOT NULL, acquired INTEGER NOT NULL, shares REAL NOT NULL, price REAL, "
+        "shares_after REAL, planned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cik, accn, line))"
+    )
+    db.execute("INSERT INTO insider_transactions VALUES "
+               "(7,'a',0,'2026-01-12','2026-01-10','Pat Lee',1,0,'CEO','P',1,10,20,30,0)")
+    db.commit(); db.close()
+    from asset_screener.store import Store as Opened
+    row = Opened(path).insider_transactions(7)[0]
+    assert row["reinvested"] == 0 and row["owner"] == "Pat Lee"
+
+
+def test_a_form_4_says_which_company_it_is_about():
+    assert insiders.parse_form4(_form())[0]["issuer_cik"] == 7
+    assert insiders.parse_form4(_form(issuer=""))[0]["issuer_cik"] is None
+
+
+def test_a_form_where_the_company_is_the_owner_is_not_its_insiders(tmp_path):
+    """A bank's trading desks file Form 4s on other companies' shares,
+    and those sit in the bank's own filing index."""
+    store, _ = _store_with_form4s(tmp_path, ["0001-26-000001", "0001-26-000002"])
+
+    class Mixed(_Edgar):
+        def fetch_bytes(self, url):
+            super().fetch_bytes(url)
+            other = url.endswith("000002.txt")
+            return _form(issuer="0000000099" if other else "0000000007").encode()
+
+    assert insiders.build_insider_transactions(store, Mixed(), [("ACME", 7)]) == 0
+    assert {r["accn"] for r in store.insider_transactions(7)} == {"0001-26-000001"}
+
+
+# --- The insider build does not call a company done with a filing unread ---
+
+
+class _Edgar:
+    """Serves Form 4 submissions, refusing the ones it is told to."""
+
+    def __init__(self, refuse=()):
+        self.refuse = set(refuse)
+        self.asked: list[str] = []
+
+    def fetch_bytes(self, url: str) -> bytes:
+        from asset_researcher.sources.edgar.client import EdgarError
+
+        accn = url.rsplit("/", 1)[1].removesuffix(".txt")
+        self.asked.append(accn)
+        if accn in self.refuse:
+            raise EdgarError("503")
+        return ("<SEC-DOCUMENT>" + _form() + "</SEC-DOCUMENT>").encode()
+
+
+def _store_with_form4s(tmp_path, accns):
+    from datetime import date
+
+    from asset_screener.store import FilingRow, Store
+
+    store = Store(tmp_path / "s.db")
+    today = date.today().isoformat()
+    store.replace_filings(7, [FilingRow(accn=a, form="4", filed=today) for a in accns])
+    return store, today
+
+
+def test_a_company_with_an_unread_filing_is_not_marked_as_built(tmp_path, capsys):
+    store, today = _store_with_form4s(tmp_path, ["0001-26-000001", "0001-26-000002"])
+    code = insiders.build_insider_transactions(
+        store, _Edgar(refuse={"0001-26-000002"}), [("ACME", 7)]
+    )
+    assert code == 1
+    assert store.get_meta("insiders_built:7") == ""
+    assert store.get_meta("insiders_built") == ""
+    said = capsys.readouterr().out
+    assert "ACME" in said and "0001-26-000002" in said
+    # What could be read is kept.
+    assert {r["accn"] for r in store.insider_transactions(7)} == {"0001-26-000001"}
+
+
+def test_the_next_run_reads_the_company_again_and_then_calls_it_built(tmp_path):
+    store, today = _store_with_form4s(tmp_path, ["0001-26-000001", "0001-26-000002"])
+    insiders.build_insider_transactions(
+        store, _Edgar(refuse={"0001-26-000002"}), [("ACME", 7)]
+    )
+    client = _Edgar()
+    assert insiders.build_insider_transactions(store, client, [("ACME", 7)]) == 0
+    assert sorted(client.asked) == ["0001-26-000001", "0001-26-000002"]
+    assert store.get_meta("insiders_built:7") == today
+    assert store.get_meta("insiders_built") == today
+    assert {r["accn"] for r in store.insider_transactions(7)} == {
+        "0001-26-000001", "0001-26-000002",
+    }
+    # And a third run asks for nothing.
+    again = _Edgar()
+    insiders.build_insider_transactions(store, again, [("ACME", 7)])
+    assert again.asked == []

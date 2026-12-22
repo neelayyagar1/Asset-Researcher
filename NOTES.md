@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1144 tests, no network, about two minutes. Every fix below was
+1157 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -894,7 +894,7 @@ stage is independent and picks up where it stopped:
     .venv/bin/python scripts/build-screener-data.py quotes     # ~9 min
     .venv/bin/python scripts/build-screener-data.py short      # FINRA, seconds
     .venv/bin/python scripts/build-screener-data.py prices     # ~100 min
-    .venv/bin/python scripts/build-screener-data.py insiders   # a few hours
+    .venv/bin/python scripts/build-screener-data.py insiders   # about 90 min
     .venv/bin/python scripts/build-screener-data.py verify     # second opinion on market values
     .venv/bin/python scripts/build-screener-data.py audit      # 23 figures against a second provider
     .venv/bin/python scripts/build-screener-data.py crosscheck # against Asset Researcher's engine
@@ -1114,6 +1114,33 @@ today's price. The build now reads those filings' own XBRL directly:
 59 filings, and the figures land in the store exactly as the feed's
 would have.
 
+**The insider criteria have no second source, so their extremes were
+read instead.** The company ranked last on insider buying was NRG, with
+insiders selling 24% of it in a year. Four things were wrong, and none
+would have shown in a test, because each is a fact about what gets
+filed and not about arithmetic:
+
+- **A large holder is not an insider.** Anyone over ten percent files a
+  Form 4. LS Power sold $2.6bn of NRG it had been paid in a deal;
+  Berkshire bought $595m of Lennar. The criteria say "officers and
+  directors" and now count only them.
+- **A company's filing index includes forms where it is the owner.**
+  Bank of America showed 64 purchases in a year, every one of another
+  issuer's shares by its own desks. A form is read only if it is about
+  the company.
+- **Joint filers each report the same shares.** Silver Lake's funds
+  each file Dell's sales. The same date, price and share count under
+  two names is one trade.
+- **A reinvested dividend can be filed as a purchase.** Eleven Simon
+  Property directors "bought" every quarter-end; the footnote on each
+  line says it is dividends reinvested on restricted stock. A line
+  whose footnote says so is not a purchase.
+
+One more, in the build itself: a filing that failed to download was
+counted in a total at the end of the log and the company was marked as
+done. It is now named, the company is not marked, and the next run
+reads it again.
+
 After all of it, 9,352 of 10,217 compared figures agree (92%). What is
 left is understood, by category: the provider counts a bank's revenue
 gross, measures 13- and 26-week returns a day or two behind, computes
@@ -1149,7 +1176,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 271 tests on the screen, no network, in the main suite. The
+- 284 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
@@ -1192,10 +1219,14 @@ Not verified, and worth knowing before you say otherwise:
   for at least 80% of the companies they apply to; inventory, deferred
   revenue and R&D are the thin ones, mostly because many companies
   simply do not have them.
-- **The insider criteria were mid-build** when this was written, at
-  about half the universe. Price history is complete: 503 tickers, two
-  years, and each price criterion has a value for at least 492 of 500
-  companies. The ones without are listings younger than the window.
+- **The insider criteria rest on how filers fill in a form.** The
+  four rules above came from reading the extremes; a mislabelled line
+  that is not extreme would not have been seen. An employee-plan
+  purchase filed under the open-market code, with no footnote saying
+  so, counts as a purchase.
+- Price history is complete: 503 tickers, two years, and each price
+  criterion has a value for at least 492 of 500 companies. The ones
+  without are listings younger than the window.
 - **Nothing has been tested against history.** No criterion here is
   claimed to predict returns. The library's descriptions cite what the
   literature found; this tool has not reproduced any of it.

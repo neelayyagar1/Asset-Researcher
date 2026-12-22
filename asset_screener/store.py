@@ -127,9 +127,16 @@ CREATE TABLE IF NOT EXISTS insider_transactions (
     price REAL,
     shares_after REAL,
     planned INTEGER NOT NULL DEFAULT 0,
+    reinvested INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (cik, accn, line)
 );
 """
+
+# Columns added after the first store was built. A store is a few hours
+# of fetching, so an older one gains the column in place.
+_ADDED_COLUMNS = (
+    ("insider_transactions", "reinvested", "INTEGER NOT NULL DEFAULT 0"),
+)
 
 
 @dataclass(frozen=True)
@@ -178,6 +185,10 @@ class Store:
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(_SCHEMA)
+        for table, column, kind in _ADDED_COLUMNS:
+            have = {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}
+            if column not in have:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         self._db.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)",
             (SCHEMA_VERSION,),
@@ -455,8 +466,8 @@ class Store:
                 "INSERT OR REPLACE INTO insider_transactions (cik, accn, "
                 "line, filed, transaction_date, owner, is_officer, "
                 "is_director, officer_title, code, acquired, shares, price, "
-                "shares_after, planned) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "shares_after, planned, reinvested) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
         return len(rows)

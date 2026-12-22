@@ -620,6 +620,10 @@ never touched.
 - A trailing figure is not built across a recast, and a year-ago figure
   is given only when it is trailing too.
 - `not_for` takes sectors as well as statement models.
+- A Form 4 counts only if it is about the company, only for an officer
+  or a director, once however many joint filers report it, and not
+  where its footnote calls the line a reinvested dividend.
+- A company with a filing that failed to download is not marked built.
 
 ### Known limits
 

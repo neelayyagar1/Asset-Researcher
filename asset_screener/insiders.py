@@ -17,12 +17,31 @@ The filings answer most of it, because a Form 4 says more than "bought":
                           months earlier and carries no information
                           about today
 
+And three things a Form 4 does not say unless it is asked:
+
+  which company           a company's filing index lists every Form 4 it
+                          is party to, including the ones where it is
+                          the owner. Bank of America's index holds 64
+                          "purchases" in a year, all of other issuers'
+                          shares by its own trading desks.
+  whether an insider      anyone above ten percent files one. LS Power
+                          selling $2.6bn of NRG it was paid in a deal
+                          is a Form 4, and so is Berkshire buying
+                          Lennar. Neither is an officer or a director.
+  whether it was said     joint filers each report the same shares:
+  twice                   Silver Lake's funds each file Dell's sales.
+  whether anyone chose    a dividend reinvested on restricted stock is
+                          filed under P by some companies. Eleven Simon
+                          Property directors "bought" every quarter-end;
+                          the footnote on each line says what it was.
+
 Form 4 is XML and every one is on EDGAR. Parsing is pure and tested;
 only `build_insider_transactions` touches the network.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from lxml import etree
@@ -42,6 +61,11 @@ _ROLE_WEIGHTS = (
 )
 _OFFICER_WEIGHT = 1.5
 _DIRECTOR_WEIGHT = 1.0
+
+# Filings fetched at once. The client's limiter is shared and holds the
+# total under the SEC's ceiling whatever this is; without it the build
+# waits on one response at a time and runs at a third of the limit.
+_WORKERS = 8
 
 
 def _text(node, path: str) -> str:
@@ -63,6 +87,25 @@ def _flag(node, path: str) -> int:
     return 1 if _text(node, path).lower() in ("1", "true") else 0
 
 
+def _reinvested(row, notes: dict[str, str]) -> int:
+    """Whether the footnotes on this line call it a reinvested dividend."""
+    said = " ".join(notes.get(ref.get("id"), "") for ref in row.iter("footnoteId"))
+    return 1 if "dividend" in said and "reinvest" in said else 0
+
+
+def _owner(node) -> tuple[str, int, int, str]:
+    """A reporting owner: name, officer, director, title."""
+    relationship = node.find(".//reportingOwnerRelationship")
+    if relationship is None:
+        return _text(node, ".//rptOwnerName"), 0, 0, ""
+    return (
+        _text(node, ".//rptOwnerName"),
+        _flag(relationship, "isOfficer"),
+        _flag(relationship, "isDirector"),
+        _text(relationship, "officerTitle"),
+    )
+
+
 def parse_form4(xml: bytes | str) -> list[dict]:
     """The non-derivative transactions in one Form 4.
 
@@ -80,14 +123,18 @@ def parse_form4(xml: bytes | str) -> list[dict]:
         return []
     if root is None:
         return []
-    owner = root.find(".//reportingOwner")
-    if owner is None:
+    owners = [_owner(node) for node in root.findall(".//reportingOwner")]
+    if not owners:
         return []
-    name = _text(owner, ".//rptOwnerName")
-    relationship = owner.find(".//reportingOwnerRelationship")
-    is_officer = _flag(relationship, "isOfficer") if relationship is not None else 0
-    is_director = _flag(relationship, "isDirector") if relationship is not None else 0
-    title = _text(relationship, "officerTitle") if relationship is not None else ""
+    # A form can be filed jointly - a director and the fund they sit
+    # for. The insider is whichever filer is flagged as one, wherever
+    # they come in the list.
+    lead = next((o for o in owners if o[1] or o[2]), owners[0])
+    name, title = lead[0], lead[3]
+    is_officer = 1 if any(o[1] for o in owners) else 0
+    is_director = 1 if any(o[2] for o in owners) else 0
+    raw_issuer = _text(root, ".//issuer/issuerCik")
+    issuer_cik = int(raw_issuer) if raw_issuer.isdigit() else None
     # The 10b5-1 checkbox was added to the form in 2023. Before it, a
     # plan was disclosed in a footnote, which is searched as a fallback.
     planned = _flag(root, "aff10b5One")
@@ -97,6 +144,10 @@ def parse_form4(xml: bytes | str) -> list[dict]:
         ).lower()
         planned = 1 if "10b5-1" in footnotes else 0
 
+    notes = {
+        note.get("id"): " ".join((note.text or "").lower().split())
+        for note in root.findall(".//footnote")
+    }
     out = []
     for line, row in enumerate(root.findall(".//nonDerivativeTransaction")):
         code = _text(row, ".//transactionCoding/transactionCode")
@@ -110,6 +161,7 @@ def parse_form4(xml: bytes | str) -> list[dict]:
         out.append({
             "line": line,
             "transaction_date": when[:10],
+            "issuer_cik": issuer_cik,
             "owner": name,
             "is_officer": is_officer,
             "is_director": is_director,
@@ -124,6 +176,7 @@ def parse_form4(xml: bytes | str) -> list[dict]:
                 row, ".//postTransactionAmounts/sharesOwnedFollowingTransaction/value"
             ),
             "planned": planned,
+            "reinvested": _reinvested(row, notes),
         })
     return out
 
@@ -146,7 +199,7 @@ def role_weight(is_officer: int, is_director: int, title: str) -> float:
         return _OFFICER_WEIGHT
     if is_director:
         return _DIRECTOR_WEIGHT
-    return 0.5  # a ten-percent holder who is neither
+    return 0.0  # a large holder who is neither is not an insider here
 
 
 def conviction(transactions: list[dict]) -> float:
@@ -160,7 +213,7 @@ def conviction(transactions: list[dict]) -> float:
     """
     score = 0.0
     for t in transactions:
-        if t["code"] != PURCHASE:
+        if t["code"] != PURCHASE or t.get("reinvested"):
             continue
         after = t["shares_after"] or 0.0
         before = max(after - t["shares"], 0.0)
@@ -173,13 +226,37 @@ def conviction(transactions: list[dict]) -> float:
     return score
 
 
+def by_insiders(rows: list[dict]) -> list[dict]:
+    """Officers' and directors' trades, each counted once.
+
+    A holder above ten percent who is neither files the same form, and
+    one such sale can be a fifth of the company. That is a fact about
+    who owns it, not about what the people running it think of the
+    price, and the criteria are described as the second.
+
+    Joint filers each report the same shares. The same date, code,
+    share count and price under two names is one trade; under one name
+    it is two lots, and both stand.
+    """
+    first: dict[tuple, str] = {}
+    out = []
+    for row in rows:
+        if not (row["is_officer"] or row["is_director"]):
+            continue
+        key = (row["transaction_date"], row["code"], row["shares"], row["price"])
+        if first.setdefault(key, row["owner"]) != row["owner"]:
+            continue
+        out.append(row)
+    return out
+
+
 def insider_scalars(
     store: Store, cik: int, today: date
 ) -> dict[str, float | None]:
     """The insider criteria for one company, or {} if none are loaded."""
     if not store.get_meta(f"insiders_from:{cik}"):
         return {}
-    rows = [dict(row) for row in store.insider_transactions(cik)]
+    rows = by_insiders([dict(row) for row in store.insider_transactions(cik)])
     year_ago = (today - timedelta(days=365)).isoformat()
     quarter_ago = (today - timedelta(days=91)).isoformat()
     covered_from = store.get_meta(f"insiders_from:{cik}")
@@ -191,7 +268,8 @@ def insider_scalars(
             "insider_buyers_3m", "insider_conviction",
         )}
     recent = [r for r in rows if r["transaction_date"] >= year_ago]
-    bought = [r for r in recent if r["code"] == PURCHASE]
+    # A reinvested dividend is shares arriving, not a decision to buy.
+    bought = [r for r in recent if r["code"] == PURCHASE and not r["reinvested"]]
     sold = [r for r in recent if r["code"] == SALE]
 
     def value(transactions: list[dict]) -> float:
@@ -216,6 +294,8 @@ def build_insider_transactions(
     today = date.today()
     since = (today - timedelta(days=400)).isoformat()
     failures = 0
+    incomplete: list[str] = []
+    pool = ThreadPoolExecutor(max_workers=_WORKERS)
     for index, (ticker, cik) in enumerate(universe, 1):
         if store.get_meta(f"insiders_built:{cik}") == today.isoformat() and not force:
             continue
@@ -224,43 +304,75 @@ def build_insider_transactions(
             if f.form in ("4", "4/A") and f.filed >= since
         ]
         rows = []
-        for filing in forms:
+        unread: list[str] = []
+
+        def read(filing, cik=cik) -> bytes | None:
             folder = filing.accn.replace("-", "")
             # The complete submission, which carries the ownership XML
             # inline. One request a filing rather than an index lookup
             # and then the document, which halves a build that is
-            # twenty thousand filings long.
+            # forty thousand filings long.
             try:
-                submission = client.fetch_bytes(
+                return client.fetch_bytes(
                     f"https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/"
                     f"{filing.accn}.txt"
                 )
             except EdgarError:
+                return None
+
+        for filing, submission in zip(forms, pool.map(read, forms)):
+            if submission is None:
                 failures += 1
+                unread.append(filing.accn)
                 continue
             xml = ownership_xml(submission)
             if xml is None:
                 continue
-            for t in parse_form4(xml):
+            trades = parse_form4(xml)
+            if any(t["issuer_cik"] not in (None, cik) for t in trades):
+                # The company is the owner here, not the issuer: these
+                # are another company's shares.
+                continue
+            for t in trades:
                 rows.append((
                     cik, filing.accn, t["line"], filing.filed,
                     t["transaction_date"], t["owner"], t["is_officer"],
                     t["is_director"], t["officer_title"], t["code"],
                     t["acquired"], t["shares"], t["price"],
-                    t["shares_after"], t["planned"],
+                    t["shares_after"], t["planned"], t["reinvested"],
                 ))
         store.replace_insider_transactions(cik, rows)
         # The window these transactions cover starts where the filing
         # index starts, or 400 days back, whichever is later.
         reach = store.get_meta(f"filings_from:{cik}") or since
         store.set_meta(f"insiders_from:{cik}", max(reach, since))
-        store.set_meta(f"insiders_built:{cik}", today.isoformat())
+        if unread:
+            # A filing that could not be fetched is a purchase or a sale
+            # the screen would not know about. The company is not marked
+            # as built, so the next run reads it again, and it is named
+            # here so the gap is not a number at the end of a log.
+            incomplete.append(ticker)
+            print(
+                f"{ticker}: {len(unread)} of {len(forms)} filings could not "
+                f"be fetched ({', '.join(unread[:3])}); not marked as built",
+                flush=True,
+            )
+        else:
+            store.set_meta(f"insiders_built:{cik}", today.isoformat())
         if index % 10 == 0 or index == len(universe):
             print(
                 f"[{index}/{len(universe)}] {ticker}: {len(forms)} forms, "
                 f"{len(rows)} transactions",
                 flush=True,
             )
+    pool.shutdown()
+    if incomplete:
+        print(
+            f"insiders: {failures} filings could not be fetched for "
+            f"{', '.join(incomplete)}. Run the stage again to read them.",
+            flush=True,
+        )
+        return 1
     store.set_meta("insiders_built", today.isoformat())
-    print(f"insiders: done, {failures} fetch failures", flush=True)
+    print("insiders: done, every filing read", flush=True)
     return 0
