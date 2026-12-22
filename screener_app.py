@@ -293,16 +293,16 @@ def _scored(recipe: Recipe):
 def _recipe_builder() -> None:
     presets = _presets()
     names = [p["name"] for p in presets]
-    row = st.columns([3, 1.2], vertical_alignment="bottom")
+    row = st.columns([2, 0.8, 2.6], vertical_alignment="bottom")
     choice = row[0].selectbox("Start from", names, key="preset_choice")
     if row[1].button("Load", use_container_width=True, key="preset_load"):
         _load_recipe(Recipe.from_dict(presets[names.index(choice)]))
         st.rerun()
+    row[2].text_input("Screen name", key="recipe_name")
     described = presets[names.index(choice)].get("description", "")
     if described:
-        st.caption(described)
+        st.caption(f"{choice}: {described}")
 
-    st.text_input("Screen name", key="recipe_name")
     st.multiselect(
         "Criteria", _criterion_options(), key="picks",
         format_func=_option_label,
@@ -310,17 +310,19 @@ def _recipe_builder() -> None:
         help="Everything in the library, grouped by family. Add your own "
              "under Your criteria.",
     )
-    picks = st.session_state.get("picks", [])
+    picks = [c for c in st.session_state.get("picks", []) if c in PANEL.criteria]
     if picks:
         write(ui.note(
             "Weights are relative: 20 and 10 means the first counts twice "
             "as much. They are normalised to 100%."
         ))
-    for cid in picks:
-        criterion = PANEL.criteria.get(cid)
-        if criterion is None:
-            continue
-        cols = st.columns([2.3, 1.2, 2.1], vertical_alignment="center")
+    # Two criteria to a row. One to a row put eight criteria in a column
+    # a third of the page wide, with the ranking squeezed beside it and
+    # the space under the recipe empty.
+    halves = st.columns(2, gap="large")
+    for index, cid in enumerate(picks):
+        criterion = PANEL.criteria[cid]
+        cols = halves[index % 2].columns([2.6, 1.1, 1.9], vertical_alignment="center")
         # Escaped: a label can arrive in a screen file somebody else
         # sent, and this block is rendered as markup.
         cols[0].markdown(
@@ -346,12 +348,19 @@ def _recipe_builder() -> None:
             placeholder="Which way is better?",
         )
 
-    st.radio("Rank each company against", [UNIVERSE, SECTOR], key="within",
-             horizontal=True)
-    st.multiselect("Sectors", _sectors(), key="sectors",
-                   placeholder="Every sector")
+    row = st.columns([1.4, 2.6])
+    row[0].radio("Rank each company against", [UNIVERSE, SECTOR], key="within",
+                 horizontal=True)
+    row[1].multiselect("Sectors", _sectors(), key="sectors",
+                       placeholder="Every sector")
+    drawers = st.columns(3)
+    _filters_drawer(drawers[0])
+    _method_drawer(drawers[1])
+    _save_drawer(drawers[2])
 
-    with st.expander("Filters"):
+
+def _filters_drawer(column) -> None:
+    with column.expander("Filters"):
         write(ui.note(
             "A filter removes companies from the list. It does not change "
             "anyone's score: standings are always against the whole group."
@@ -398,7 +407,10 @@ def _recipe_builder() -> None:
             })
             st.rerun()
 
-    with st.expander("Scoring method"):
+
+
+def _method_drawer(column) -> None:
+    with column.expander("Scoring method"):
         st.radio(
             "Turn each criterion into a score by", [PERCENTILE, ZSCORE],
             key="method",
@@ -413,7 +425,10 @@ def _recipe_builder() -> None:
             "the recipe (%)", 10, 100, key="min_coverage", step=1,
         )
 
-    with st.expander("Save or open a screen"):
+
+
+def _save_drawer(column) -> None:
+    with column.expander("Save or open a screen"):
         recipe = _recipe_from_state()
         payload = recipe.to_dict()
         payload["custom"] = _own_specs()
@@ -613,14 +628,11 @@ def _ranking_csv(result) -> str:
 
 def view_screen() -> None:
     write(ui.opening(len(PANEL.companies), len(PANEL.criteria)))
-    left, right = st.columns([1.15, 2.4], gap="large")
-    with left:
-        write(ui.head("Recipe", eyebrow="What matters to you"))
-        _recipe_builder()
-    with right:
-        recipe = _recipe_from_state()
-        write(ui.head(recipe.name, eyebrow="Ranking"))
-        _results(recipe)
+    write(ui.head("Recipe", eyebrow="What matters to you"))
+    _recipe_builder()
+    recipe = _recipe_from_state()
+    write(ui.head(recipe.name, eyebrow="Ranking"))
+    _results(recipe)
 
 
 # ---------------------------------------------------------------- company
