@@ -391,7 +391,10 @@ def preview_table(panel, criterion, rows: list[tuple[str, float]]) -> str:
     )
 
 
-def data_table(rows: list[tuple[str, str, str]]) -> str:
+def data_table(
+    rows: list[tuple[str, str, str]],
+    headers: tuple[str, str, str] = ("Data", "State", "What it feeds"),
+) -> str:
     body = "".join(
         f"<tr><td><b>{_t(a)}</b></td><td>{_t(b)}</td>"
         f'<td class="said">{_t(c)}</td></tr>'
@@ -399,7 +402,7 @@ def data_table(rows: list[tuple[str, str, str]]) -> str:
     )
     return _one_line(
         '<div class="as-wrap"><table class="as-table"><thead><tr>'
-        '<th scope="col">Data</th><th scope="col">State</th>'
-        '<th scope="col">What it feeds</th></tr></thead>'
+        + "".join(f'<th scope="col">{_t(h)}</th>' for h in headers)
+        + "</tr></thead>"
         f"<tbody>{body}</tbody></table></div>"
     )

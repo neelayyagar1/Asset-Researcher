@@ -1130,7 +1130,7 @@ def view_data() -> None:
                 f.comparison.note or "Same definition on both sides.",
             )
             for f in findings
-        ]))
+        ], headers=("Criterion", "Agreement", "How the two definitions differ")))
     write(ui.family("What to know before trusting a ranking"))
     write(ui.note(
         "<b>Figures are as filed, mapped by fixed rules.</b> Each line item "
@@ -1167,8 +1167,9 @@ def view_data() -> None:
         f"<b>Short histories are real.</b> {thin} companies have fewer than "
         "five fiscal years on file - recent listings and spin-offs - and "
         "their multi-year criteria are blank."
-        + (f" {len(foreign)} report in a currency other than dollars and "
-           "their monetary figures are withheld rather than mixed: "
+        + (f" {len(foreign)} report{'s' if len(foreign) == 1 else ''} in a "
+           "currency other than dollars; monetary figures there are "
+           "withheld rather than mixed: "
            + ui.text(", ".join(foreign[:10])) + "." if foreign else "")
     ))
     write(ui.note(

@@ -1168,10 +1168,12 @@ Verified, and how:
   criteria, 500 companies, 9,352 of 10,217 figures agree. See the
   section above. `build-screener-data.py audit` repeats it, and the
   Data screen shows the result criterion by criterion.
-- **Price history:** every one-day move over 22% in two years (35 of
-  them) was listed and read. The ones that are public knowledge -
-  Centene, UnitedHealth, Oracle, Synopsys, Fiserv - are on the right
-  days at the right size.
+- **Price history:** the largest one-day moves in two years were
+  listed, and the ones that are public knowledge are on the right days
+  at the right size: Fiserv -44% on 29 October 2025, Centene -40% on
+  2 July 2025, Oracle +36% and Synopsys -36% on 10 September 2025,
+  UnitedHealth -22% on 17 April 2025. There are 94 moves over 22%; they
+  were not each read against the news.
 - All six views were opened in a browser on real data.
 
 Not verified, and worth knowing before you say otherwise:
