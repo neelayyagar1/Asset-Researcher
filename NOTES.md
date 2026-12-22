@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1157 tests, no network, about two minutes. Every fix below was
+1162 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1116,7 +1116,7 @@ would have.
 
 **The insider criteria have no second source, so their extremes were
 read instead.** The company ranked last on insider buying was NRG, with
-insiders selling 24% of it in a year. Four things were wrong, and none
+insiders selling 24% of it in a year. Five things were wrong, and none
 would have shown in a test, because each is a fact about what gets
 filed and not about arithmetic:
 
@@ -1134,7 +1134,21 @@ filed and not about arithmetic:
 - **A reinvested dividend can be filed as a purchase.** Eleven Simon
   Property directors "bought" every quarter-end; the footnote on each
   line says it is dividends reinvested on restricted stock. A line
-  whose footnote says so is not a purchase.
+  whose footnote says so is not a purchase, and nor are the other lots
+  bought on the same form the same day, which some filers leave
+  unfootnoted.
+- **An amended form repeats the line it corrects.** A Phillips 66
+  officer's sale was filed at $2,110,482 a share and amended to
+  $211.0482; with both counted she had sold $7.4bn. The amended line
+  replaces the original. As a backstop, a price more than a hundred
+  times the day's close, or less than a hundredth, is not used; that
+  sale was the only one of 28,000 it would have caught.
+
+All 37,485 Form 4s were then read again under these rules, with no
+failed downloads. The extremes are now real: Norwegian Cruise and
+Fiserv directors buying after a fall, a founder selling down. Exxon's
+insider criteria are blank because its filing index does not reach
+back a full year, and a count of part of a year would be wrong.
 
 One more, in the build itself: a filing that failed to download was
 counted in a total at the end of the log and the company was marked as
@@ -1176,7 +1190,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 284 tests on the screen, no network, in the main suite. The
+- 289 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

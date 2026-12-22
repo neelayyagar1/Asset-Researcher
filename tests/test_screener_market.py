@@ -437,6 +437,30 @@ def test_a_reinvested_dividend_filed_as_a_purchase_is_not_a_purchase():
     assert out["insider_buyers_12m"] == 0 and out["insider_net_value_12m"] == 0
 
 
+def test_every_lot_of_a_reinvestment_is_the_reinvestment():
+    """Simon Property, 30 June 2026: 330 shares footnoted, then 54 and
+    13 more on the same form and day with no footnote."""
+    out = _scalars([
+        _trade("GLASSCOCK LARRY C", 0, 1, code="P", shares=330, price=223.14,
+               accn="f", line=0, reinvested=1),
+        _trade("GLASSCOCK LARRY C", 0, 1, code="P", shares=54, price=224.92,
+               accn="f", line=1),
+        _trade("GLASSCOCK LARRY C", 0, 1, code="P", shares=13, price=223.10,
+               accn="f", line=2),
+    ])
+    assert out["insider_buyers_12m"] == 0 and out["insider_net_value_12m"] == 0
+
+
+def test_a_purchase_on_another_day_or_form_is_still_a_purchase():
+    out = _scalars([
+        _trade("LEWIS RANDALL J", 0, 1, code="P", accn="f", reinvested=1),
+        _trade("LEWIS RANDALL J", 0, 1, code="P", shares=588, price=180.8,
+               accn="g", day="2025-11-18"),
+    ])
+    assert out["insider_buyers_12m"] == 1
+    assert out["insider_net_value_12m"] == 588 * 180.8
+
+
 def test_a_footnote_about_something_else_leaves_a_purchase_a_purchase():
     rows = insiders.parse_form4(_form(footnote="The price is a weighted average."))
     assert rows[0]["reinvested"] == 0 and insiders.conviction(rows) > 0
@@ -461,6 +485,49 @@ def test_an_older_store_gains_the_new_column_in_place(tmp_path):
     from asset_screener.store import Store as Opened
     row = Opened(path).insider_transactions(7)[0]
     assert row["reinvested"] == 0 and row["owner"] == "Pat Lee"
+
+
+def test_an_amended_line_replaces_the_line_it_corrects():
+    """Phillips 66: a sale at $2,110,482 a share, amended to $211.0482."""
+    from asset_screener.store import FilingRow
+
+    store = Store(":memory:")
+    store.set_meta("insiders_from:7", "2025-01-01")
+    store.replace_filings(7, [
+        FilingRow(accn="orig", form="4", filed="2026-01-12"),
+        FilingRow(accn="fix", form="4/A", filed="2026-01-20"),
+    ])
+    store.replace_insider_transactions(7, [
+        _trade("Sutherland Vanessa", 1, 0, shares=3523, price=2110482.0, accn="orig"),
+        _trade("Sutherland Vanessa", 1, 0, shares=563, price=211.0082, accn="orig", line=1),
+        _trade("Sutherland Vanessa", 1, 0, shares=3523, price=211.0482, accn="fix"),
+    ])
+    out = insiders.insider_scalars(store, 7, date(2026, 3, 1))
+    assert out["insider_net_value_12m"] == pytest.approx(
+        -(3523 * 211.0482 + 563 * 211.0082)
+    )
+
+
+def test_an_amendment_that_adds_a_trade_leaves_the_original_standing():
+    rows = [
+        dict(owner="Pat Lee", transaction_date="2026-01-10", code="S",
+             shares=100.0, price=50.0, accn="orig"),
+        dict(owner="Pat Lee", transaction_date="2026-01-10", code="S",
+             shares=40.0, price=51.0, accn="fix"),
+    ]
+    assert insiders.without_superseded(rows, {"fix"}) == rows
+
+
+def test_a_price_nowhere_near_the_days_close_is_not_a_price():
+    typo = dict(price=2110482.0, transaction_date="2026-07-21")
+    assert insiders.believable_price(typo, {"2026-07-21": 212.27}) is None
+    # A stock that later split 26 for 1 was really sold at 26 times
+    # today's adjusted close, and that stands.
+    split = dict(price=5083.61, transaction_date="2025-11-17")
+    assert insiders.believable_price(split, {"2025-11-17": 192.16}) == 5083.61
+    # No close to judge by: the filed price is all there is.
+    assert insiders.believable_price(typo, {}) == 2110482.0
+    assert insiders.believable_price(dict(price=None, transaction_date="x"), {}) is None
 
 
 def test_a_form_4_says_which_company_it_is_about():

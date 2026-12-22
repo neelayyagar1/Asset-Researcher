@@ -622,7 +622,8 @@ never touched.
 - `not_for` takes sectors as well as statement models.
 - A Form 4 counts only if it is about the company, only for an officer
   or a director, once however many joint filers report it, and not
-  where its footnote calls the line a reinvested dividend.
+  where its footnote calls the line a reinvested dividend. A line a
+  Form 4/A restates is replaced by the amended one.
 - A company with a filing that failed to download is not marked built.
 
 ### Known limits

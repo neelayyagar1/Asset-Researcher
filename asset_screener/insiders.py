@@ -250,13 +250,84 @@ def by_insiders(rows: list[dict]) -> list[dict]:
     return out
 
 
+def whole_reinvestments(rows: list[dict]) -> list[dict]:
+    """Mark every lot of a reinvested dividend, not only the footnoted one.
+
+    A reinvestment fills in several lots at prices a few cents apart,
+    and some filers footnote the first line only. A purchase on the
+    same form and the same day as a line the form calls a reinvested
+    dividend is the rest of it.
+    """
+    marked = {
+        (r["accn"], r["transaction_date"])
+        for r in rows if r["code"] == PURCHASE and r["reinvested"]
+    }
+    return [
+        {**r, "reinvested": 1}
+        if r["code"] == PURCHASE and (r["accn"], r["transaction_date"]) in marked
+        else r
+        for r in rows
+    ]
+
+
+def without_superseded(rows: list[dict], amendments: set[str]) -> list[dict]:
+    """Drop a line that a later Form 4/A restates.
+
+    An amendment repeats the line it corrects. A Phillips 66 officer's
+    sale was filed at $2,110,482 a share and amended to $211.0482; with
+    both counted she had sold $7.4bn of stock. The original goes where
+    an amended line by the same person on the same day, of the same
+    kind, matches it in shares or in price. An amended line that
+    matches nothing is a trade the original left out, and both stand.
+    """
+    amended = [r for r in rows if r["accn"] in amendments]
+    if not amended:
+        return rows
+
+    def restated(row: dict) -> bool:
+        return any(
+            a["owner"] == row["owner"]
+            and a["transaction_date"] == row["transaction_date"]
+            and a["code"] == row["code"]
+            and (a["shares"] == row["shares"] or a["price"] == row["price"])
+            for a in amended
+        )
+
+    return [r for r in rows if r["accn"] in amendments or not restated(r)]
+
+
+# A stock that has since split a hundred for one is rarer than a price
+# typed without its decimal point, so a price this far from the day's
+# close (which is adjusted for later splits) is not a price.
+_PRICE_BAND = 100.0
+
+
+def believable_price(row: dict, closes: dict[str, float] | None) -> float | None:
+    """The trade's price, or None where it cannot have been one."""
+    price = row["price"]
+    if not price:
+        return None
+    close = (closes or {}).get(row["transaction_date"])
+    if close and not (close / _PRICE_BAND <= price <= close * _PRICE_BAND):
+        return None
+    return price
+
+
 def insider_scalars(
-    store: Store, cik: int, today: date
+    store: Store, cik: int, today: date,
+    closes: dict[str, float] | None = None,
 ) -> dict[str, float | None]:
-    """The insider criteria for one company, or {} if none are loaded."""
+    """The insider criteria for one company, or {} if none are loaded.
+
+    `closes` is the company's closing price by date, where there is one,
+    and is used only to refuse a price that cannot be right.
+    """
     if not store.get_meta(f"insiders_from:{cik}"):
         return {}
-    rows = by_insiders([dict(row) for row in store.insider_transactions(cik)])
+    amendments = {f.accn for f in store.filings(cik) if f.form == "4/A"}
+    rows = by_insiders(whole_reinvestments(without_superseded(
+        [dict(row) for row in store.insider_transactions(cik)], amendments
+    )))
     year_ago = (today - timedelta(days=365)).isoformat()
     quarter_ago = (today - timedelta(days=91)).isoformat()
     covered_from = store.get_meta(f"insiders_from:{cik}")
@@ -273,7 +344,10 @@ def insider_scalars(
     sold = [r for r in recent if r["code"] == SALE]
 
     def value(transactions: list[dict]) -> float:
-        return sum(t["shares"] * (t["price"] or 0.0) for t in transactions)
+        return sum(
+            t["shares"] * (believable_price(t, closes) or 0.0)
+            for t in transactions
+        )
 
     return {
         "insider_net_value_12m": value(bought) - value(sold),

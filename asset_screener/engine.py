@@ -359,7 +359,9 @@ def build_panel(
         ))
         scalars.update(price_scalars.get(company.ticker, {}))
         scalars.update(short_scalars.get(company.ticker, {}))
-        insiders = insider_scalars(store, company.cik, today)
+        insiders = insider_scalars(
+            store, company.cik, today, dict(store.prices(company.ticker))
+        )
         if insiders:
             panel.loaded["insiders"] = True
             scalars.update(insiders)
