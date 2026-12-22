@@ -1,0 +1,24 @@
+# A company that trades under a symbol it did not always have.
+#
+# A price provider files history under the symbol of the day. When Bank of
+# New York Mellon moved from BK to BNY in May 2026, its record under BNY
+# began that morning - and the provider's record for BNY before it was a
+# municipal bond fund at ten dollars that had given the symbol up three
+# months earlier. Read as one series, the bank had risen thirteen-fold in
+# a year at a beta of eight.
+#
+# Two things follow, and this file is the second of them. The build keeps
+# only the unbroken run of trading days that ends today, so another
+# security's past under the same symbol is never read as this one's. Then,
+# for the companies below, it asks for the former symbol and joins that
+# history on in front - but only where it ends within a few days of where
+# the current one begins and at a comparable price. A wrong entry here
+# fails that check and is reported in the build log, not merged.
+#
+# Only a rename belongs here. A spin-off or a new listing has a short
+# history, and that short history is the truth.
+
+BNY: BK        # Bank of New York Mellon, renamed May 2026
+MRSH: MMC      # Marsh McLennan, renamed January 2026
+FISV: FI       # Fiserv, back to its old symbol November 2025
+XYZ: SQ        # Block, renamed January 2025

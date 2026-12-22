@@ -42,3 +42,14 @@ def load_predecessors(path: str | Path | None = None) -> dict[str, list[int]]:
         str(ticker).upper(): [int(cik) for cik in ciks]
         for ticker, ciks in raw.items()
     }
+
+
+def load_former_tickers(path: str | Path | None = None) -> dict[str, str]:
+    """Ticker -> the symbol the same company traded under before."""
+    import yaml
+
+    source = Path(path) if path else _DEFAULT.parent / "former_tickers.yaml"
+    if not source.exists():
+        return {}
+    raw = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
+    return {str(now).upper(): str(was).upper() for now, was in raw.items()}

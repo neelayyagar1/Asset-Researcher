@@ -78,6 +78,84 @@ def test_a_single_bar_is_not_a_history():
     assert market.analyse_prices({}) == {}
 
 
+def _run(start: date, closes: list[float]) -> list[tuple[str, float, float | None]]:
+    """One bar per weekday from `start`."""
+    bars, day = [], start
+    for close in closes:
+        while day.weekday() > 4:
+            day += timedelta(days=1)
+        bars.append((day.isoformat(), close, 1000.0))
+        day += timedelta(days=1)
+    return bars
+
+
+def test_a_reused_symbol_keeps_only_the_security_that_trades_today():
+    # BNY, as the provider served it: a bond fund at ten dollars, a hole
+    # of three months, then a bank at a hundred and thirty-nine.
+    fund = _run(date(2026, 1, 5), [10.1, 10.2, 10.2])
+    bank = _run(date(2026, 5, 21), [138.98, 139.15, 141.05])
+    assert market.unbroken_run(fund + bank) == bank
+
+
+def test_a_long_weekend_is_not_a_hole():
+    bars = [("2026-07-02", 50.0, None), ("2026-07-06", 51.0, None)]
+    assert market.unbroken_run(bars) == bars
+    assert market.unbroken_run([]) == []
+
+
+def test_a_renamed_company_gets_its_earlier_history_back():
+    former = _run(date(2026, 5, 11), [130.0, 132.0, 134.0, 135.0, 136.0, 137.0, 137.1, 137.16])
+    current = _run(date(2026, 5, 21), [138.98, 139.15])
+    joined, problem = market.join_former(current, former)
+    assert problem is None
+    assert joined == former + current
+    assert [day for day, _, _ in joined] == sorted(day for day, _, _ in joined)
+
+
+def test_a_former_symbol_that_overlaps_gives_up_only_what_came_before():
+    # The old symbol may itself have been reused since.
+    former = _run(date(2026, 5, 18), [136.0, 137.0, 137.16, 9.0, 9.1])
+    current = _run(date(2026, 5, 21), [138.98, 139.15])
+    joined, problem = market.join_former(current, former)
+    assert problem is None
+    assert [close for _, close, _ in joined] == [136.0, 137.0, 137.16, 138.98, 139.15]
+
+
+def test_a_wrong_former_symbol_is_refused_and_says_why():
+    current = _run(date(2026, 5, 21), [138.98, 139.15])
+    stale, problem = market.join_former(current, _run(date(2026, 1, 5), [137.0, 137.2]))
+    assert stale == current and "days before" in problem
+    other, problem = market.join_former(current, _run(date(2026, 5, 18), [10.1, 10.2, 10.2]))
+    assert other == current and "10.20" in problem and "138.98" in problem
+    none, problem = market.join_former(current, [])
+    assert none == current and problem
+
+
+def test_every_former_symbol_on_file_names_a_company_in_the_universe():
+    from asset_screener.universe import load_former_tickers, load_universe
+
+    tickers = {ticker for ticker, _ in load_universe()}
+    former = load_former_tickers()
+    assert former
+    for now, was in former.items():
+        assert now in tickers
+        assert was not in tickers, f"{was} is itself a current constituent"
+
+
+def test_the_build_trims_a_reused_symbol_and_joins_the_former_one(monkeypatch, tmp_path):
+    fund = _run(date(2026, 1, 5), [10.1, 10.2])
+    bank = _run(date(2026, 5, 21), [138.98, 139.15])
+    old = _run(date(2026, 5, 18), [136.0, 137.0, 137.16])
+    served = {"BNY": fund + bank, "BK": old}
+    monkeypatch.setenv("MASSIVE_API_KEY", "k")
+    monkeypatch.setattr(market, "fetch_daily_bars", lambda t, *a: served[t])
+    monkeypatch.setattr(market, "load_former_tickers", lambda: {"BNY": "BK"})
+    monkeypatch.setattr(market.time, "sleep", lambda _: None)
+    store = Store(tmp_path / "s.db")
+    assert market.build_price_history(store, [("BNY", 1)], force=True) == 0
+    assert [close for _, close in store.prices("BNY")] == [136.0, 137.0, 137.16, 138.98, 139.15]
+
+
 def test_short_interest_reads_the_latest_settlement_and_its_change():
     store = Store(":memory:")
     store.upsert_short_interest([

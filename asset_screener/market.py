@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 
 from asset_screener.store import Store
+from asset_screener.universe import load_former_tickers
 
 MASSIVE_BASE = "https://api.massive.com"
 MASSIVE_CALLS_PER_MINUTE = 5
@@ -188,6 +189,60 @@ def short_scalars(
 
 # ---------------------------------------------------------------- providers
 
+# A symbol that stops trading for longer than this and then resumes is
+# two securities. The longest ordinary closure is a long weekend; ten
+# days leaves room for an exchange shut by a storm or a suspension.
+MAX_GAP_DAYS = 10
+# A former symbol's history is joined on only where it ends this close to
+# where the current one begins, and at a price this close to it. A rename
+# takes effect overnight and changes nothing about the share.
+MAX_JOIN_DAYS = 5
+MAX_JOIN_MOVE = 0.25
+
+Bar = tuple[str, float, float | None]
+
+
+def unbroken_run(bars: list[Bar]) -> list[Bar]:
+    """The bars after the last hole in the series, oldest first.
+
+    A provider files history under a symbol, not a company, and a symbol
+    is reused. What sits before a hole of months is another security.
+    """
+    start = 0
+    for index in range(1, len(bars)):
+        gap = date.fromisoformat(bars[index][0]) - date.fromisoformat(bars[index - 1][0])
+        if gap.days > MAX_GAP_DAYS:
+            start = index
+    return bars[start:]
+
+
+def join_former(current: list[Bar], former: list[Bar]) -> tuple[list[Bar], str | None]:
+    """Put a former symbol's history in front of the current one's.
+
+    Returns the joined series and, where the two do not meet, the reason
+    and the current series alone.
+    """
+    if not current:
+        return current, "no history under the current symbol"
+    first_day = current[0][0]
+    earlier = unbroken_run([bar for bar in former if bar[0] < first_day])
+    if not earlier:
+        return current, "the former symbol has nothing before the current one begins"
+    gap = date.fromisoformat(first_day) - date.fromisoformat(earlier[-1][0])
+    if gap.days > MAX_JOIN_DAYS:
+        return current, (
+            f"the former symbol stops on {earlier[-1][0]}, "
+            f"{gap.days} days before the current one begins"
+        )
+    last, first = earlier[-1][1], current[0][1]
+    if last <= 0 or abs(first / last - 1) > MAX_JOIN_MOVE:
+        return current, (
+            f"the former symbol ends at {last:.2f} and the current one "
+            f"begins at {first:.2f}"
+        )
+    return earlier + current, None
+
+
 def _exchange_symbol(ticker: str) -> str:
     """The store writes a share class the SEC's way, with a dash."""
     return ticker.replace("-", ".")
@@ -262,6 +317,7 @@ def build_price_history(
     fresh_after = (today - timedelta(days=4)).isoformat()
     pause = 60.0 / MASSIVE_CALLS_PER_MINUTE + 0.5
     failures = 0
+    former = load_former_tickers()
     for index, (ticker, _) in enumerate(universe, 1):
         held = store.prices(ticker)
         if held and held[-1][0] >= fresh_after and not force:
@@ -283,6 +339,20 @@ def build_price_history(
                 print("Stopping: the first requests all failed.", flush=True)
                 return 1
         elif bars:
+            bars = unbroken_run(bars)
+            was = former.get(ticker)
+            if was:
+                time.sleep(pause)
+                try:
+                    bars, problem = join_former(
+                        bars, fetch_daily_bars(was, start, today, api_key)
+                    )
+                except MarketDataError as error:
+                    problem = str(error)
+                if problem:
+                    print(f"{ticker}: history under {was} not joined: {problem}", flush=True)
+                else:
+                    print(f"{ticker}: joined to its history as {was}", flush=True)
             store.replace_prices(ticker, bars)
         if index % 25 == 0 or index == len(universe):
             print(f"[{index}/{len(universe)}] prices", flush=True)

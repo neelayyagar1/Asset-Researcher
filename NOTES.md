@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1099 tests, no network, about two minutes. Every fix below was
+1106 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1056,6 +1056,17 @@ portfolio into the running app the way a person types one. It reads
 the text as a run of tokens now: a ticker starts a position and a
 number straight after it is its size.
 
+**Bank of New York Mellon had risen thirteen-fold in a year.** It moved
+from BK to BNY in May 2026, and the price provider's record for BNY
+before that was a municipal bond fund at ten dollars. Read as one
+series the bank had a beta of 8.1. Found by looking at the extremes of
+every price criterion once the history had loaded. Two fixes: the build
+keeps only the unbroken run of trading days that ends today, and a
+short list of renames (`former_tickers.yaml`: BNY, Marsh, Fiserv,
+Block) gets its earlier history joined on, but only where the two
+series meet within days and at a comparable price. After it the highest
+beta in the universe is 2.5.
+
 **The page recomputed on every click.** The cache was keyed on the data
 file's modification time, and a price build touches the file every
 twelve seconds for a hundred minutes. It is keyed on the build stamps.
@@ -1092,9 +1103,13 @@ Not verified, and worth knowing before you say otherwise:
   for at least 80% of the companies they apply to; inventory, deferred
   revenue and R&D are the thin ones, mostly because many companies
   simply do not have them.
-- **The insider and price criteria were mid-build** when this was
-  written. Both are tested on synthetic data and were checked on a
-  handful of real companies.
+- **The insider criteria were mid-build** when this was written, at
+  about half the universe. Price history is complete: 503 tickers, two
+  years, and each price criterion has a value for at least 492 of 500
+  companies. The ones without are listings younger than the window.
+- **Moderna's price nearly tripled on 19 August 2026** on forty times
+  its usual volume. It is in the data as served and was not checked
+  against a second source.
 - **Nothing has been tested against history.** No criterion here is
   claimed to predict returns. The library's descriptions cite what the
   literature found; this tool has not reproduced any of it.
