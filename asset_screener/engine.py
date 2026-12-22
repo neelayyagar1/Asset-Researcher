@@ -285,7 +285,7 @@ def _implied_growth(scope: Scope, statement_model: str) -> float | None:
         history = [scope.value("fcf", "fy", back) for back in range(3)]
         interest = scope.value("interest_expense", "fy", 0)
         net_debt = scope.value("net_debt")
-        shares = scope.value("shares_now")
+        shares = scope.value("shares_market")
         price = scope.value("price")
     except FormulaError:
         return None
@@ -323,10 +323,12 @@ def build_panel(
     panel = Panel(as_of=today.isoformat())
     panel.companies = store.companies()
     quotes = store.quotes()
+    references = store.reference_caps()
     price_scalars = market.price_scalars(store, [c.ticker for c in panel.companies])
     short_scalars = market.short_scalars(store, [c.ticker for c in panel.companies])
     panel.loaded = {
         "quotes": bool(quotes),
+        "reference": bool(references),
         "prices": bool(price_scalars),
         "short_interest": bool(short_scalars),
         "insiders": False,
@@ -345,6 +347,7 @@ def build_panel(
         quote = quotes.get(company.ticker)
         if quote is not None:
             scalars["price"] = quote[0]
+        scalars["reference_market_cap"] = references.get(company.ticker)
         scalars.update(_event_counts(
             store.filings(company.cik, as_of),
             store.get_meta(f"filings_from:{company.cik}"),

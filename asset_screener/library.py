@@ -27,7 +27,8 @@ DIRECTIONS = ("higher", "lower", "neutral")
 # Each maps to where it comes from, which the library screen prints.
 SCALARS: dict[str, str] = {
     "price": "Quote",
-    "implied_fcf_growth": "SEC filings and quote",
+    "reference_market_cap": "Quote",
+    "implied_fcf_growth": "SEC filings and Quote",
     "late_filings_3y": "SEC filing index",
     "restatement_notices_3y": "SEC filing index",
     "auditor_changes_3y": "SEC filing index",
@@ -111,9 +112,11 @@ def sources_of(criterion: Criterion, derived: dict[str, ast.Expression]) -> list
         elif name in concepts:
             sources.add("SEC filings")
         elif name in SCALARS:
-            sources.add(SCALARS[name])
+            # One scalar is built from two sources; named as both, so a
+            # criterion reading it does not list "SEC filings" twice.
+            sources.update(SCALARS[name].split(" and "))
     order = [
-        "SEC filings", "SEC filings and quote", "Quote", "SEC filing index",
+        "SEC filings", "Quote", "SEC filing index",
         "SEC Form 4", "Price history", "FINRA short interest",
     ]
     return [s for s in order if s in sources]

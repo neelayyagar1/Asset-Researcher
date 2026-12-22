@@ -77,7 +77,7 @@ if not gate_module.require(st, write, ui.gate(), shell_ui.shell_status):
 
 _STAGES = (
     "facts_built", "quotes_built", "prices_built", "short_interest_built",
-    "insiders_built",
+    "insiders_built", "reference_built",
 )
 
 
@@ -111,7 +111,7 @@ def _load(path: str, version: str):
             key: store.get_meta(key)
             for key in (
                 "facts_built", "quotes_built", "prices_built",
-                "short_interest_built",
+                "short_interest_built", "reference_built", "market_cap_check",
             )
         }
         meta["facts"] = f"{store.fact_count():,}"
@@ -689,7 +689,7 @@ def view_company() -> None:
     market_cap = PANEL.values.get("market_cap", {}).get(ticker)
     write(ui.stats([
         ("Market capitalisation", fmt.value(market_cap, "usd"),
-         "price times filed shares"),
+         "see Data for how it is measured"),
         (f"Rank on {recipe.name}", standing_text, f"score {score_text}"),
         ("Latest period filed", fundamentals.latest_period or fmt.MISSING,
          f"fiscal year ends {fundamentals.latest_fiscal_year or fmt.MISSING}"),
@@ -1083,6 +1083,11 @@ def view_data() -> None:
          if loaded.get("quotes") else "Not loaded",
          "Market capitalisation and every valuation multiple. A closing "
          "price, not a live one."),
+        ("Market value check", META.get("market_cap_check") or "Not run",
+         "Each company's market value is price times its filed share count, "
+         "compared with the quote provider's own figure. Where they differ "
+         "by more than a third - share classes the filed count does not "
+         "cover - the provider's is used."),
         ("Price history", f"Built {META.get('prices_built')}"
          if loaded.get("prices") else "Not loaded",
          "Momentum, returns, volatility, beta and drawdown. Needs a "

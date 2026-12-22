@@ -273,3 +273,35 @@ def test_a_criterion_label_is_printed_not_rendered(store_path):
     assert not at.exception
     assert "<img src=x" not in rendered_markup(at)
     assert "&lt;img src=x" in rendered_markup(at)
+
+
+def test_the_other_scoring_choices_render_too(store_path):
+    """Z-scores and within-sector ranking take different paths through
+    the results view - no histogram, a different caption - and a path
+    nobody opened is a path nobody checked."""
+    at = _open()
+    at.session_state["picks"] = ["gross_margin", "revenue_cagr_5y"]
+    at.session_state["method"] = "Z-score"
+    at.session_state["within"] = "Its own sector"
+    at.session_state["min_coverage"] = 50
+    at = at.run()
+    assert not at.exception
+    text = page_text(at)
+    assert "weighted mean z-score" in text
+    assert "against its sector" in text
+    assert "GROW" in text
+
+
+def test_a_filter_narrows_the_list_and_says_who_it_removed(store_path):
+    at = _open()
+    at.session_state["picks"] = ["revenue_cagr_5y"]
+    at.session_state["filters"] = [
+        {"criterion": "revenue_cagr_5y", "op": ">", "value": 0.03, "upper": None},
+    ]
+    at = at.run()
+    assert not at.exception
+    table = next(b for b in rendered_markup(at).split('<div class="as-wrap">')
+                 if "vs equal" in b)
+    assert '<td class="tk">GROW</td>' in table and '<td class="tk">STDY</td>' in table
+    assert '<td class="tk">FLAT</td>' not in table
+    assert "Fails the filter on Revenue growth, 5-year" in page_text(at)

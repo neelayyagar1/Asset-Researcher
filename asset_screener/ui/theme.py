@@ -57,7 +57,8 @@ table.as-table th small { display: block; font-weight: 400;
 table.as-table td { padding: 8px 12px; color: var(--shell-ink);
   border-bottom: 1px solid var(--shell-line); vertical-align: middle; }
 table.as-table tr:hover td { background: var(--shell-row-hover); }
-table.as-table th.num, table.as-table td.num { text-align: right; }
+table.as-table th.num, table.as-table td.num { text-align: right;
+  white-space: nowrap; }
 table.as-table td.num, table.as-table td.tk, table.as-table td.rk {
   font-family: var(--mono); font-feature-settings: "tnum" 1;
   font-size: 12px; }

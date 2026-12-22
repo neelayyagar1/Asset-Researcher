@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS quotes (
     as_of TEXT NOT NULL,
     source TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_reference (
+    ticker TEXT PRIMARY KEY,
+    market_cap REAL NOT NULL,
+    as_of TEXT NOT NULL,
+    source TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS prices (
     ticker TEXT NOT NULL,
     date TEXT NOT NULL,
@@ -338,6 +344,26 @@ class Store:
         return {
             row["ticker"]: (row["price"], row["as_of"], row["source"])
             for row in self._db.execute("SELECT * FROM quotes").fetchall()
+        }
+
+    def set_reference_cap(
+        self, ticker: str, market_cap: float, as_of: str, source: str
+    ) -> None:
+        with self.transaction() as db:
+            db.execute(
+                "INSERT INTO market_reference (ticker, market_cap, as_of, "
+                "source) VALUES (?, ?, ?, ?) ON CONFLICT(ticker) DO UPDATE "
+                "SET market_cap = excluded.market_cap, as_of = excluded.as_of, "
+                "source = excluded.source",
+                (ticker, market_cap, as_of, source),
+            )
+
+    def reference_caps(self) -> dict[str, float]:
+        return {
+            row["ticker"]: row["market_cap"]
+            for row in self._db.execute(
+                "SELECT ticker, market_cap FROM market_reference"
+            ).fetchall()
         }
 
     def replace_prices(

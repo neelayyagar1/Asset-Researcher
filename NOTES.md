@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1090 tests, no network, about two minutes. Every fix below was
+1099 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -895,7 +895,8 @@ stage is independent and picks up where it stopped:
     .venv/bin/python scripts/build-screener-data.py short      # FINRA, seconds
     .venv/bin/python scripts/build-screener-data.py prices     # ~100 min
     .venv/bin/python scripts/build-screener-data.py insiders   # a few hours
-    .venv/bin/python scripts/build-screener-data.py verify     # check market values
+    .venv/bin/python scripts/build-screener-data.py verify     # second opinion on market values
+    .venv/bin/python scripts/build-screener-data.py crosscheck # against Asset Researcher's engine
 
 It writes `data/screener/screener.db`, about 130 MB, which is public
 data and is not committed. `MASSIVE_API_KEY` in `.env` is needed only
@@ -1026,6 +1027,28 @@ and Monday's close was dated Sunday. Bars are dated in UTC.
 is exact integer arithmetic in Python and does not return. Powers are
 computed in floating point, which overflows in constant time.
 
+**McDonald's was worth $216,000.** It tags its weighted-average share
+count in millions - 711.0 - beside a cover-page count of 705,784,744,
+and price times 711 is not a market value. Found by comparing every
+computed market value with the quote provider's own.
+
+**The fix for that broke every company that had split its stock.** The
+first repair made net income over EPS the judge of every other share
+count, since that ratio cannot be in the wrong units. But for a year
+after a split, trailing EPS mixes figures from before and after it, and
+Arista's market value came out 74% short. No one of the four filed
+share counts can be the judge, so a count is believed when any of the
+others agrees with it within a factor of two. The same comparison that
+found the first fault found the second, twenty minutes later.
+
+**Fifteen companies have share classes the filed count does not
+cover.** Visa, Berkshire, Hershey, Blackstone and others: the screen's
+own figure was short by a third to nine tenths, or absent. For those
+fifteen the quote provider's market value is used, and the Data screen
+says so. For the other 485 the screen's own figure - a quoted price
+times a filed share count - stands, and agrees with the provider's
+within a third.
+
 **A portfolio typed on one line was read as one holding.** "AAPL 20,
 MSFT 15, COST 10" came back as Apple at 100% and the rest discarded
 without a word, because the parser read line by line. Found by typing a
@@ -1041,18 +1064,29 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 217 tests on the screen, no network, in the main suite. The
+- 226 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
   failures, and named companies were read against it by eye.
+- **Against Asset Researcher's own engine:** for the six companies it
+  has already resolved by model, 522 of 525 annual figures agree across
+  sixteen line items. The three that differ are one definition: the
+  screen takes net income attributable to shareholders, the researcher
+  took it including minority interests. The first run of this was 434
+  of 445, and five of the eleven misses were a capital-expenditure tag
+  the screen's lists lacked - which is what the comparison is for.
+  `build-screener-data.py crosscheck` repeats it.
+- **Against the quote provider:** 485 of 500 market values agree within
+  a third. `build-screener-data.py verify` repeats it.
 - All six views were opened in a browser on real data.
 
 Not verified, and worth knowing before you say otherwise:
 
 - **No figure has been checked line by line against a filing** the way
-  Asset Researcher's were. The engine's building blocks are tested and
-  the outputs are plausible; that is a weaker claim than "audited".
+  Asset Researcher's were. Agreeing with a second engine on six
+  companies is real evidence and is still not that: both read the same
+  XBRL, so a figure a filer tagged wrongly is wrong in both.
 - **Tag lists miss things.** A filer that tags a line unusually shows a
   blank. Roughly two thirds of the fundamental criteria have a value
   for at least 80% of the companies they apply to; inventory, deferred

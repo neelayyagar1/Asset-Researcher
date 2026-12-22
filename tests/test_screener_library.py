@@ -88,6 +88,9 @@ def test_each_criterion_names_where_its_inputs_come_from():
     assert "Quote" in sources_of(by_id["pe"], LIBRARY.derived)
     assert sources_of(by_id["momentum_12_1"], LIBRARY.derived) == ["Price history"]
     assert sources_of(by_id["insider_buyers"], LIBRARY.derived) == ["SEC Form 4"]
+    assert sources_of(by_id["expectations_gap"], LIBRARY.derived) == [
+        "SEC filings", "Quote",
+    ], "a source named twice"
 
 
 def test_the_presets_use_criteria_that_exist_and_weights_that_count():

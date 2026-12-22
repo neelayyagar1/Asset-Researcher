@@ -6,6 +6,7 @@
     python scripts/build-screener-data.py short      # FINRA short interest
     python scripts/build-screener-data.py insiders   # Form 4s, a few hours
     python scripts/build-screener-data.py verify     # check market values
+    python scripts/build-screener-data.py crosscheck # against the researcher
 
 Each stage is independent and resumable: a company already ingested
 today is skipped, so an interrupted run picks up where it stopped. Add
@@ -179,65 +180,178 @@ def stage_insiders(store: Store, args) -> int:
 
 
 def stage_verify(store: Store, args) -> int:
-    """Compare every computed market value with an independent one.
+    """Fetch an independent market value for every company, and compare.
 
     The screen computes market capitalisation itself, from a quoted
     price and a FILED share count, because that is the only version
     whose inputs can each be traced. This stage asks the quote provider
-    for its own figure and lists every company where the two differ by
-    more than 15%. Nothing is corrected from it: a disagreement is a
-    question about a share count - several classes, a recent split, a
-    stale cover page - and the list is where to start asking.
+    for its own figure, stores it, and lists every company where the two
+    differ by more than a third.
+
+    The stored figure is what the screen falls back on for exactly those
+    companies (see `market_cap` in criteria.yaml): they are almost all
+    filers with share classes the filed count does not cover, and a
+    market value that leaves out half the company is worse than a
+    vendor's.
     """
     from asset_researcher.sources.finnhub import FinnhubClient, FinnhubError
     from asset_screener.engine import build_panel
     from asset_screener.library import load_library
 
     client = FinnhubClient(get_settings())
-    panel = build_panel(store, load_library())
-    computed = panel.values["market_cap"]
-    compared = 0
-    missing = []
-    apart = []
-    for index, (ticker, _) in enumerate(_selected(args), 1):
-        ours = computed.get(ticker)
-        if ticker not in computed:
-            continue
-        if ours is None:
-            missing.append(ticker)
-            continue
+    today = date.today().isoformat()
+    universe = _selected(args)
+    for index, (ticker, _) in enumerate(universe, 1):
         try:
             profile = client.get_profile(ticker.replace("-", "."))
-        except FinnhubError:
+        except FinnhubError as problem:
+            print(f"{ticker}: {problem}", flush=True)
             continue
-        theirs = profile.market_cap if profile else None
-        if not theirs:
-            continue
-        compared += 1
-        gap = ours / theirs - 1
-        if abs(gap) > 0.15:
-            apart.append((ticker, gap, ours, theirs))
+        if profile and profile.market_cap:
+            store.set_reference_cap(ticker, profile.market_cap, today, "Finnhub")
         if index % 100 == 0:
-            print(f"[{index}] verify", flush=True)
+            print(f"[{index}/{len(universe)}] verify", flush=True)
+
+    panel = build_panel(store, load_library())
+    references = store.reference_caps()
+    agree = 0
+    apart = []
+    alone = []
+    for ticker, view in panel.views.items():
+        theirs = references.get(ticker)
+        try:
+            ours = view.scope.value("own_market_cap")
+        except Exception:
+            ours = None
+        if theirs is None:
+            continue
+        if ours is None:
+            alone.append(ticker)
+        elif 0.67 < ours / theirs < 1.5:
+            agree += 1
+        else:
+            apart.append((ticker, ours / theirs - 1, ours, theirs))
     apart.sort(key=lambda row: -abs(row[1]))
-    print(f"verify: {compared} compared, {compared - len(apart)} within 15%", flush=True)
+    compared = agree + len(apart) + len(alone)
+    print(
+        f"verify: {compared} compared; {agree} agree within a third, "
+        f"{len(apart)} differ, {len(alone)} have no filed share count",
+        flush=True,
+    )
     for ticker, gap, ours, theirs in apart:
         print(
-            f"  {ticker:6s} ours ${ours / 1e9:,.1f}B  theirs ${theirs / 1e9:,.1f}B"
-            f"  ({gap:+.0%})",
+            f"  {ticker:6s} filed-count ${ours / 1e9:,.1f}B  provider "
+            f"${theirs / 1e9:,.1f}B  ({gap:+.0%})",
             flush=True,
         )
-    if missing:
-        print(f"  no market value computed: {', '.join(missing)}", flush=True)
+    if alone:
+        print(f"  no filed share count: {', '.join(sorted(alone))}", flush=True)
+    store.set_meta("reference_built", today)
     store.set_meta(
         "market_cap_check",
-        f"{compared - len(apart)} of {compared} within 15% of the quote "
-        f"provider's own figure",
+        f"{agree} of {compared} agree; {len(apart) + len(alone)} use the "
+        f"provider's figure",
     )
     return 0
 
 
+# The researcher's name for a line item, and the screen's.
+_SHARED_ITEMS = {
+    "revenue": "revenue", "net_income": "net_income",
+    "operating_income": "operating_income", "gross_profit": "gross_profit",
+    "operating_cash_flow": "operating_cash_flow",
+    "capital_expenditures": "capex", "total_assets": "total_assets",
+    "total_equity": "total_equity", "cash_and_equivalents": "cash",
+    "eps_diluted": "eps_diluted", "shares_diluted": "shares_diluted",
+    "depreciation_amortization": "depreciation_amortization",
+    "interest_expense": "interest_expense",
+    "accounts_receivable": "receivables",
+    "income_tax_expense": "income_tax", "pretax_income": "pretax_income",
+}
+
+
+class _NoModel:
+    """Stands in for the model provider and refuses to be one."""
+
+    def __getattr__(self, name):
+        raise LookupError("not resolved yet")
+
+
+def stage_crosscheck(store: Store, args) -> int:
+    """Compare annual figures with Asset Researcher's, where it has them.
+
+    Two independent readings of the same filings. The researcher maps a
+    company's XBRL tags with a model call and caches the answer; the
+    screen maps them with fixed lists. For every company the researcher
+    has already resolved, this builds its series and counts how many
+    annual figures the two agree on. It spends nothing: a provider that
+    refuses is passed in, so a company without a cached mapping is
+    skipped rather than resolved.
+
+    A disagreement is not automatically the screen's error - the two
+    sometimes differ on purpose - but each one is worth a look, and a
+    figure the screen is MISSING is usually a tag its lists lack.
+    """
+    from asset_researcher.quant.metrics_config import line_items_for_sector
+    from asset_researcher.quant.resolve import resolve_concepts
+    from asset_researcher.quant.series import build_metric_series
+    from asset_researcher.sources.edgar.facts import get_raw_facts
+    from asset_screener.fundamentals import resolve
+
+    settings = get_settings()
+    client = EdgarClient(settings)
+    concepts = load_concepts()
+    since = str(date.today().year - 6)
+    total = agreed = companies = 0
+    for company in store.companies():
+        if args.only and company.ticker not in args.only.upper().split(","):
+            continue
+        cache_dir = settings.resolved_cache_dir(settings.quant.resolution_cache_dir)
+        if not list(cache_dir.glob(f"cik-{company.cik}-*.body")):
+            continue
+        try:
+            raw = get_raw_facts(client, company.cik)
+            mapping = resolve_concepts(
+                _NoModel(), settings, company.cik, company.statement_model, raw
+            )
+        except (LookupError, EdgarError):
+            continue
+        names = [item.name for item in line_items_for_sector(company.statement_model)]
+        theirs = build_metric_series(raw, mapping, company.statement_model, names, years=6)
+        ours = resolve(store.facts(company.cik), concepts, company.fiscal_year_end)
+        companies += 1
+        count = same = 0
+        for their_name, our_name in _SHARED_ITEMS.items():
+            for period in theirs.series.get(their_name, []):
+                if period.end < since:
+                    continue  # outside what both keep
+                count += 1
+                held = dict(ours.annual_series(our_name)).get(period.end)
+                if held is not None and abs(held - period.value) <= 0.005 * max(
+                    abs(period.value), 1.0
+                ):
+                    same += 1
+                    continue
+                shown = "missing" if held is None else f"{held:,.0f}"
+                print(
+                    f"  {company.ticker} {their_name} {period.end}: "
+                    f"researcher {period.value:,.0f}, screen {shown}",
+                    flush=True,
+                )
+        total += count
+        agreed += same
+        print(f"{company.ticker}: {same} of {count} agree", flush=True)
+    print(
+        f"crosscheck: {agreed} of {total} annual figures agree across "
+        f"{companies} companies",
+        flush=True,
+    )
+    store.set_meta("crosscheck", f"{agreed} of {total} across {companies} companies")
+    return 0
+
+
 STAGES = {
+    "crosscheck": stage_crosscheck,
     "verify": stage_verify,
     "facts": stage_facts,
     "quotes": stage_quotes,

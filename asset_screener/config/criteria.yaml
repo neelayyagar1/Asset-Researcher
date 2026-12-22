@@ -78,17 +78,62 @@ derived:
   nopat: ebit * (1 - tax_rate)
   invested_capital: total_debt + total_equity - cash_and_investments
   working_capital: current_assets - current_liabilities
-  # The cover-page count where it agrees with the weighted average, the
-  # balance-sheet count next, the weighted average last. A filer with
-  # several share classes reports the cover count per class, and a single
-  # class's count against the whole company's price is wrong by the other
-  # classes - so a cover count far from the average is not believed.
+  # HOW MANY SHARES, which is harder than it should be.
+  #
+  # Four filed things say how many shares there are, and each is wrong
+  # for somebody:
+  #
+  #   the cover-page count      per class for a multi-class filer, so it
+  #                             holds one class or nothing
+  #   the balance-sheet count   the same
+  #   the weighted average      McDonald's tags it in millions - 711.0 -
+  #                             and price times 711 is a market value of
+  #                             $216,000
+  #   net income over EPS       a share count by arithmetic, immune to
+  #                             units, and wrong for a year after a
+  #                             stock split, when trailing EPS mixes
+  #                             figures from before and after it
+  #
+  # No one of them can be the judge. The second version of this made
+  # net income over EPS the judge, which fixed McDonald's and broke
+  # every company that had recently split - Arista's market value came
+  # out 74% short. So a candidate is believed when ANY of the others
+  # agrees with it within a factor of two, taken in order of how current
+  # it is. Two independent tags are rarely wrong in the same direction.
+  implied_shares: pos(net_income / eps_diluted)
   shares_now: >-
     coalesce(
-      if_(cover_shares / shares_diluted > 0.5 and cover_shares / shares_diluted < 2, cover_shares, na()),
-      if_(shares_outstanding / shares_diluted > 0.5 and shares_outstanding / shares_diluted < 2, shares_outstanding, na()),
-      shares_diluted)
-  market_cap: price * shares_now
+      if_((cover_shares / shares_diluted > 0.5 and cover_shares / shares_diluted < 2)
+          or (cover_shares / shares_outstanding > 0.5 and cover_shares / shares_outstanding < 2)
+          or (cover_shares / implied_shares > 0.5 and cover_shares / implied_shares < 2),
+          cover_shares, na()),
+      if_((shares_outstanding / shares_diluted > 0.5 and shares_outstanding / shares_diluted < 2)
+          or (shares_outstanding / implied_shares > 0.5 and shares_outstanding / implied_shares < 2),
+          shares_outstanding, na()),
+      shares_diluted,
+      implied_shares)
+  own_market_cap: price * shares_now
+  # The market value the screen uses, and the one place it defers.
+  #
+  # Its own figure - a quoted price times a FILED share count - is used
+  # wherever the quote provider's independent figure agrees with it
+  # within a third either way, and wherever there is no second figure to
+  # compare. Where the two disagree by more, the provider's is used.
+  #
+  # That is not a preference for the vendor. The disagreements are a
+  # known kind: Visa, Berkshire, Hershey, Blackstone and a dozen more
+  # have share classes or partnership units the filed count does not
+  # cover, and the first full comparison found the screen's figure for
+  # those short by 20% to 90%. A market value known to leave out half
+  # the company makes every multiple built on it wrong in the flattering
+  # direction. The Data screen says how many companies this applies to.
+  market_cap: >-
+    coalesce(
+      if_(own_market_cap / reference_market_cap > 0.67 and own_market_cap / reference_market_cap < 1.5, own_market_cap, na()),
+      reference_market_cap,
+      own_market_cap)
+  # The share count that market value implies, for anything per share.
+  shares_market: market_cap / pos(price)
   ev: market_cap + net_debt
   # Average invested capital, and only where there is enough of it to
   # divide by. A company whose cash nearly equals its debt plus equity
@@ -870,7 +915,7 @@ criteria:
     formula: market_cap
     unit: usd
     better: neutral
-    description: The quoted price times the latest filed share count.
+    description: The quoted price times the latest filed share count. Where the quote provider's own figure differs by more than a third - a company with share classes the filed count does not cover - the provider's is used instead.
   - id: momentum_12_1
     label: Momentum, 12 months less the last
     family: Market
@@ -937,7 +982,7 @@ criteria:
   - id: short_interest
     label: Short interest / Shares
     family: Market
-    formula: short_shares / pos(shares_now)
+    formula: short_shares / pos(shares_market)
     unit: pct
     better: neutral
     description: Shares sold short at the latest FINRA settlement date, over shares outstanding.

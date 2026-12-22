@@ -311,3 +311,90 @@ def test_two_visitors_on_one_company_do_not_share_an_evaluator(panel):
     assert one.scope_for("GROW") is not panel.views["GROW"].scope
     assert one.scope_for("GROW") is one.scope_for("GROW")
     assert one.scope_for("GROW").value("gross_margin", "fy", 0) == pytest.approx(0.40)
+
+
+# --------------------------------------------------------- market value
+
+def _priced(facts, price=10.0, reference=None):
+    store = store_with({"CO": {"facts": facts, "price": price}})
+    if reference is not None:
+        store.set_reference_cap("CO", reference, "2026-02-27", "test")
+    return build_panel(store, LIBRARY, as_of="2026-03-01")
+
+
+def test_a_share_count_tagged_in_millions_is_caught_by_the_filed_eps():
+    """McDonald's tags its weighted average as 711.0 beside a cover
+    count of 705,784,744. Price times 711 was a market value of
+    $216,000. Net income over EPS is a share count that cannot be in
+    the wrong units."""
+    from asset_screener.store import FactRow
+
+    facts = [f for f in growing_company(0.0, shares=100.0)
+             if f.metric not in ("shares_diluted",)]
+    for year in range(2019, 2026):
+        facts.append(FactRow(
+            "shares_diluted", "WeightedAverageNumberOfDilutedSharesOutstanding",
+            f"{year}-01-01", f"{year}-12-31", 0.0001, f"{year + 1}-02-14", f"m{year}",
+        ))
+    facts.append(FactRow("cover_shares", "EntityCommonStockSharesOutstanding",
+                         "", "2026-01-31", 99.0, "2026-02-14", "cov"))
+    panel = _priced(facts)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(990.0)
+
+
+def test_a_recent_stock_split_does_not_send_the_share_count_back_in_time():
+    """The second version made net income over EPS the judge of every
+    other count. After a split, trailing EPS mixes figures from before
+    and after it, the implied count is the PRE-split one, and Arista's
+    market value came out 74% short. The cover count agrees with the
+    latest weighted average and that is enough."""
+    from asset_screener.store import FactRow
+
+    facts = [f for f in growing_company(0.0, shares=100.0)
+             if f.metric not in ("eps_diluted",)]
+    for year in range(2019, 2026):
+        # EPS as filed before a four-for-one split: four times too high,
+        # so net income over EPS implies a quarter of the shares.
+        facts.append(FactRow("eps_diluted", "EarningsPerShareDiluted",
+                             f"{year}-01-01", f"{year}-12-31", 6.08,
+                             f"{year + 1}-02-14", f"e{year}"))
+    facts.append(FactRow("cover_shares", "EntityCommonStockSharesOutstanding",
+                         "", "2026-01-31", 101.0, "2026-02-14", "cov"))
+    panel = _priced(facts)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(1010.0)
+
+
+def test_with_no_usable_tag_the_count_implied_by_eps_is_used():
+    facts = [f for f in growing_company(0.0, shares=100.0) if f.metric != "shares_diluted"]
+    panel = _priced(facts)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(1000.0)
+
+
+def test_the_screens_own_market_value_stands_where_the_second_opinion_agrees():
+    panel = _priced(growing_company(0.0), reference=1100.0)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(1000.0)
+
+
+def test_a_market_value_that_leaves_out_half_the_company_is_not_used():
+    """Visa, Berkshire, Blackstone: share classes the filed count does
+    not cover. The screen's own figure was short by 20% to 90%, which
+    makes every multiple wrong in the flattering direction."""
+    panel = _priced(growing_company(0.0), reference=2400.0)
+    assert panel.values["market_cap"]["CO"] == pytest.approx(2400.0)
+    assert panel.values["pe"]["CO"] == pytest.approx(2400 / 152)
+
+
+def test_a_company_with_no_filed_share_count_takes_the_second_opinion():
+    facts = [f for f in growing_company(0.0)
+             if f.metric not in ("shares_diluted", "eps_diluted")]
+    assert _priced(facts).values["market_cap"]["CO"] is None
+    assert _priced(facts, reference=750.0).values["market_cap"]["CO"] == 750.0
+
+
+def test_short_interest_is_against_the_whole_companys_shares():
+    store = store_with({"CO": {"facts": growing_company(0.0), "price": 10.0}})
+    store.set_reference_cap("CO", 2400.0, "2026-02-27", "test")
+    store.upsert_short_interest([("CO", "2026-02-13", 24.0, 12.0, 2.0)])
+    panel = build_panel(store, LIBRARY, as_of="2026-03-01")
+    # 240 shares implied by a 2400 market value at 10, not the 100 filed.
+    assert panel.values["short_interest"]["CO"] == pytest.approx(0.10)

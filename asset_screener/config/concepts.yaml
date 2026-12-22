@@ -144,6 +144,10 @@ items:
       - PaymentsToAcquirePropertyPlantAndEquipment
       - PaymentsToAcquireProductiveAssets
       - PaymentsForCapitalImprovements
+      # ADP's tag. Found by comparing every annual figure here with the
+      # ones Asset Researcher resolves by model for the same companies:
+      # 434 of 445 agreed, and five of the eleven that did not were this.
+      - PaymentsToAcquireOtherPropertyPlantAndEquipment
   depreciation_amortization:
     label: Depreciation and amortization
     kind: flow

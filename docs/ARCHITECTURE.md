@@ -697,6 +697,28 @@ of the two readings, then checked: interest expense over debt above 15%
 means the figure is missing most of the debt, and it is reported as
 unknown rather than as small.
 
+### Market value
+
+Price times a filed share count. Four filed things carry a share count
+(the cover page, the balance sheet, the weighted average, and net income
+over EPS) and each is wrong for some filer, so a count is used when any
+other agrees with it within a factor of two. The result is then compared
+with the quote provider's own market value, fetched by the `verify`
+stage: where they agree within a third, or there is no second figure,
+the screen's own stands; where they do not, the provider's is used. The
+disagreements are filers with share classes or partnership units the
+filed count omits.
+
+### Two checks that are part of the build
+
+`verify` compares every market value with the quote provider's.
+`crosscheck` compares annual figures with the series Asset Researcher
+builds from its model-resolved mappings, for every company it has
+already resolved; it passes a provider that refuses, so it spends
+nothing. Both print what disagrees. Each found defects that no unit
+test had: a missing capital-expenditure tag, a share count tagged in
+millions, and a repair to the second that broke recently split stocks.
+
 ### Known limits
 
 - The tag lists are fixed. An unusual filer shows blanks, not guesses.
