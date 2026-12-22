@@ -40,9 +40,24 @@ def test_share_classes_are_read_however_they_are_written():
     assert "BRK-B" in parse_holdings("BRK.B 5", UNIVERSE).weights
 
 
-def test_percent_signs_dollars_and_commas_are_sizes():
+def test_percent_signs_dollars_and_thousands_are_sizes():
     out = parse_holdings("AAPL,75%\nMSFT,$1,000", UNIVERSE)
-    assert out.weights["AAPL"] == pytest.approx(75 / 76)
+    assert out.weights["AAPL"] == pytest.approx(75 / 1075)
+
+
+def test_a_whole_portfolio_on_one_line_is_every_position_not_the_first():
+    """Typed the way a person types one. Read line by line, this was one
+    holding of Apple and four names discarded without a word."""
+    out = parse_holdings("AAPL 20, MSFT 15, JPM 10, BRK.B 5", UNIVERSE)
+    assert out.weights == {"AAPL": 0.4, "MSFT": 0.3, "JPM": 0.2, "BRK-B": 0.1}
+    spaced = parse_holdings("AAPL 20 MSFT 15 JPM 15", UNIVERSE)
+    assert spaced.weights == {"AAPL": 0.4, "MSFT": 0.3, "JPM": 0.3}
+
+
+def test_a_comma_inside_a_number_does_not_start_a_new_position():
+    out = parse_holdings("AAPL 1,250\nMSFT 3,750", UNIVERSE)
+    assert out.weights == {"AAPL": 0.25, "MSFT": 0.75}
+    assert out.rejected == []
 
 
 def test_a_name_on_two_lines_is_one_position():
@@ -75,7 +90,15 @@ def test_a_portfolio_is_scored_against_the_market_not_against_itself():
     assert rows["E"].score == 90.0 and rows["A"].score == 10.0
     assert reading.score == pytest.approx(0.25 * 10 + 0.75 * 90)
     assert reading.exposures["q"] == pytest.approx(70.0)
-    assert reading.weakest == ["A"]
+    assert reading.weakest == [], "two holdings have no weakest fifth"
+
+
+def test_the_weakest_fifth_is_named_once_there_are_five():
+    values = {"q": {t: i for i, t in enumerate("ABCDEFGHIJ")}}
+    p = panel(values)
+    holdings = parse_holdings(" ".join("ABCDEFGHIJ"), set("ABCDEFGHIJ"))
+    reading = read_portfolio(p, Recipe(picks=[Pick("q")]), holdings)
+    assert reading.weakest == ["A", "B"]
 
 
 # ----------------------------------------------------------------- uploads

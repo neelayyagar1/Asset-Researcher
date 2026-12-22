@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1087 tests, no network, about two minutes. Every fix below was
+1090 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1026,6 +1026,13 @@ and Monday's close was dated Sunday. Bars are dated in UTC.
 is exact integer arithmetic in Python and does not return. Powers are
 computed in floating point, which overflows in constant time.
 
+**A portfolio typed on one line was read as one holding.** "AAPL 20,
+MSFT 15, COST 10" came back as Apple at 100% and the rest discarded
+without a word, because the parser read line by line. Found by typing a
+portfolio into the running app the way a person types one. It reads
+the text as a run of tokens now: a ticker starts a position and a
+number straight after it is its size.
+
 **The page recomputed on every click.** The cache was keyed on the data
 file's modification time, and a price build touches the file every
 twelve seconds for a hundred minutes. It is keyed on the build stamps.
@@ -1034,7 +1041,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 214 tests on the screen, no network, in the main suite. The
+- 217 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

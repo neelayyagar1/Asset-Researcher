@@ -42,52 +42,64 @@ def _as_number(token: str) -> float | None:
 def parse_holdings(text: str, universe: set[str]) -> Holdings:
     """Read a pasted list of holdings.
 
-    One position per line, a ticker optionally followed by its size:
+    A ticker, optionally followed by its size, as many times as there
+    are positions and laid out however the reader has them:
 
-        AAPL 12.5
-        MSFT, 8
-        JPM
+        AAPL 12.5            AAPL 20, MSFT 15, COST 10
+        MSFT, 8              AAPL, MSFT, JPM
+        JPM                  AAPL,75%
 
-    or simply a run of tickers, `AAPL, MSFT, JPM`. Whatever the number
-    is - a weight, a share count, a value - it is that position's
-    relative size and the set is normalised to 100%. With no numbers,
-    or with numbers on only some lines, the positions are equal: a
-    list that sizes half its lines is not a portfolio anyone means, and
-    equal weights are the one reading that does not guess.
+    The text is read as a run of tokens: a ticker starts a position and
+    a number straight after it is that position's size. Reading it line
+    by line instead took "AAPL 20, MSFT 15, COST 10" for one holding of
+    Apple and discarded the rest without a word - found by typing a
+    portfolio the way a person types one.
+
+    Whatever the number is - a weight, a share count, a value - it is
+    the position's relative size and the set is normalised to 100%.
+    With no numbers, or with numbers on only some positions, they are
+    equal: a list that sizes half its names is not a portfolio anyone
+    means, and equal weights are the one reading that does not guess.
     """
     out = Holdings()
     sizes: dict[str, float | None] = {}
 
-    def take(symbol: str, size: float | None) -> None:
-        if len(sizes) + len(out.unknown) >= MAX_HOLDINGS:
-            return
-        bare = symbol.strip().upper().lstrip("$")
-        if not _TICKER.match(bare):
-            if symbol.strip():
-                out.rejected.append(symbol.strip()[:20])
-            return
-        ticker = normalise_ticker(bare)
+    def take(ticker: str, size: float | None) -> None:
         if ticker not in universe:
             if ticker not in out.unknown:
                 out.unknown.append(ticker)
             return
         if ticker in sizes:
-            # The same name on two lines is one position.
+            # The same name twice is one position.
             if sizes[ticker] is not None and size is not None:
                 sizes[ticker] += abs(size)
             return
         sizes[ticker] = abs(size) if size is not None else None
 
-    for line in re.split(r"[\n;]", text):
-        tokens = [t for t in re.split(r"[,\t ]+", line.strip()) if t]
-        if not tokens or tokens[0].lower() in ("ticker", "symbol", "#"):
+    # "1,250" is one number. A comma between a digit and exactly three
+    # more is a thousands separator, not a divider between positions.
+    joined = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    tokens = [t for t in re.split(r"[,;\s]+", joined) if t]
+    pending: str | None = None
+    pending_size: float | None = None
+    for token in tokens[: MAX_HOLDINGS * 2]:
+        number = _as_number(token)
+        if number is not None:
+            if pending is not None and pending_size is None:
+                pending_size = number
             continue
-        numbers = [_as_number(t) for t in tokens[1:]]
-        if any(n is not None for n in numbers):
-            take(tokens[0], next(n for n in numbers if n is not None))
-        else:
-            for token in tokens:
-                take(token, None)
+        bare = token.upper().lstrip("$")
+        if bare in ("TICKER", "SYMBOL", "WEIGHT", "SHARES", "VALUE", "#"):
+            continue
+        if pending is not None:
+            take(pending, pending_size)
+            pending, pending_size = None, None
+        if not _TICKER.match(bare):
+            out.rejected.append(token[:20])
+            continue
+        pending = normalise_ticker(bare)
+    if pending is not None:
+        take(pending, pending_size)
 
     if not sizes:
         return out
@@ -131,6 +143,10 @@ def read_portfolio(
             covered += w
         if covered > 0:
             reading.exposures[pick.criterion] = total / covered
+    # Flagged only once there are enough holdings for "a fifth" to mean
+    # something: with three positions it would name one of them the
+    # weakest fifth of itself.
     ranked = sorted(rows.values(), key=lambda r: r.score)
-    reading.weakest = [r.ticker for r in ranked[: max(1, len(ranked) // 5)]]
+    if len(ranked) >= 5:
+        reading.weakest = [r.ticker for r in ranked[: len(ranked) // 5]]
     return reading
