@@ -130,6 +130,9 @@ class SessionPanel:
         self._columns: dict[str, dict[str, float | None]] = {}
         self._definitions: dict[str, ast.Expression] = {}
         self._scopes: dict[str, Scope] = {}
+        # Counts the reader's changes, so a cached ranking can tell it
+        # was scored before a criterion was added, redefined or removed.
+        self.revision = 0
         self.values = ChainMap(self._own_values, base.values)
         self.criteria = ChainMap(self._own_criteria, base.criteria)
         self.not_applicable = ChainMap(self._own_skipped, base.not_applicable)
@@ -186,6 +189,7 @@ class SessionPanel:
         """A criterion the reader wrote. Raises FormulaError if it
         cannot be evaluated - a circular definition, say - and leaves
         the session unchanged."""
+        self.revision += 1
         if criterion.id in self.base.criteria or criterion.id in self.base.definitions:
             raise FormulaError(
                 f"'{criterion.id}' is already the name of a library "
@@ -218,6 +222,7 @@ class SessionPanel:
 
     def add_column(self, criterion: Criterion, column: dict[str, float]) -> None:
         """The reader's own data: one value per ticker, as a criterion."""
+        self.revision += 1
         if criterion.id in self.base.criteria or criterion.id in self.base.definitions:
             raise FormulaError(
                 f"'{criterion.id}' is already the name of a library "
@@ -231,6 +236,7 @@ class SessionPanel:
         self._scopes.clear()
 
     def remove(self, criterion_id: str) -> None:
+        self.revision += 1
         for held in (
             self._own_values, self._own_criteria, self._own_skipped,
             self._columns, self._definitions,

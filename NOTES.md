@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1197 tests, no network, about two minutes. Every fix below was
+1206 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -919,6 +919,41 @@ the code still says `Recipe`.)
 - A bug this found: editing a screen and then opening another view
   threw the edits away. Fixed, with a test.
 
+## The front-end review (2026-12-22)
+
+Two independent reviews of the running app, one of the design and one
+measuring it. Before: 23/40 on usability heuristics, 13/20 on the
+technical audit. What changed:
+
+- **One heading system.** Section headings were rendering in the
+  research note's serif, heavier and larger than the page title above
+  them. Every heading is now the shell's display face in two sizes,
+  each page has one title, and the small capital label above each
+  heading is gone ("Screen" was on the page four times).
+- **One button style.** A button with a tooltip was falling out of the
+  shell's rule, so Save and Download were rounded and grey beside two
+  square buttons. One secondary, one primary, one focus ring.
+- **Standings are numbers too.** Company prints the 0-100 standing
+  beside each mark; only the tick is coloured, not the whole line. The
+  ranking table's meters take the same green and red.
+- **The scatter** is full width, with tick values, and names the ten
+  companies it marks.
+- **Browse all** has a search box and a Cancel.
+- **Portfolio** has a "Score holdings" button. Before, the only way to
+  submit was a key combination.
+- **Speed.** The ranking was rescored on every click. It is now kept
+  until the screen changes.
+- **Keyboard.** Wide tables can be scrolled from the keyboard.
+- **A real bug.** On a local run, the first "Draft a formula" loaded
+  `.env`, which also holds the passphrase, so the gate appeared
+  mid-session and the criterion was never added. Fixed, with a test.
+
+Left alone, on purpose: the Home headline ("Every criterion, weighted
+your way.") reads as a slogan and PRODUCT.md says no slogans, but it is
+your line. Touch targets are under 44px on a phone; this is a desktop
+tool. The page has no `main` landmark because Streamlit owns that
+element. Seven buttons on Home are all named "Open".
+
 ## Running it
 
     .venv/bin/streamlit run screener_app.py
@@ -1226,7 +1261,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 324 tests on the screen, no network, in the main suite. The
+- 333 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

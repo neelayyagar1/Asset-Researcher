@@ -74,10 +74,18 @@ def opening(companies: int, criteria: int) -> str:
     )
 
 
+# A table wider than the page scrolls inside this, and a region that
+# scrolls has to take the keyboard or it cannot be read without a mouse.
+_WRAP = (
+    '<div class="as-wrap" tabindex="0" role="region" '
+    'aria-label="Table. Scrolls sideways when it is wider than the page.">'
+)
+
+
 def step(title: str, said: str) -> str:
     """One of the first page's three ways in."""
     return _one_line(
-        f'<div class="as-step"><h3>{_t(title)}</h3><p>{_t(said)}</p></div>'
+        f'<div class="as-step"><h2>{_t(title)}</h2><p>{_t(said)}</p></div>'
     )
 
 
@@ -88,7 +96,9 @@ def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) ->
             f'<li><span>{_t(label)}</span><b class="{kind}">{at:.0f}</b></li>'
             for label, at in items
         ) or '<li class="quiet">Nothing in this third</li>'
-        return f'<div><h4 class="{kind}">{_t(title)}</h4><ul>{rows}</ul></div>'
+        return (
+            f'<div><h3 class="{kind}">{_t(title)}</h3><ul>{rows}</ul></div>'
+        )
 
     return _one_line(
         '<div class="as-standouts">'
@@ -98,10 +108,13 @@ def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) ->
     )
 
 
-def head(title: str, eyebrow: str = "", note: str = "") -> str:
-    brow = f'<div class="ar-brow">{_t(eyebrow)}</div>' if eyebrow else ""
+def head(title: str, note: str = "", level: int = 2) -> str:
+    """A heading and, optionally, one line under it. No label above it:
+    the heading says what the section is, and a second, smaller name for
+    the same thing is noise. `level=1` is the page's own title."""
+    tag = "h1" if level == 1 else "h2"
     sub = f"<p>{_t(note)}</p>" if note else ""
-    return _one_line(f'<div class="ar-head">{brow}<h2>{_t(title)}</h2>{sub}</div>')
+    return _one_line(f'<div class="ar-head"><{tag}>{_t(title)}</{tag}>{sub}</div>')
 
 
 def family(title: str) -> str:
@@ -114,14 +127,15 @@ def note(text: str) -> str:
     return f'<p class="as-note">{text}</p>'
 
 
-def figure(svg: str, caption: str, wide: bool = False) -> str:
+def figure(svg: str, caption: str, wide: bool = False, title: str = "") -> str:
     """A chart and its caption. `wide` lets it run the width of a table
     above it instead of the narrow measure a chart beside text keeps."""
     if not svg:
         return ""
     name = "as-figure wide" if wide else "as-figure"
+    named = f'<div class="as-figtitle">{_t(title)}</div>' if title else ""
     return _one_line(
-        f'<figure class="{name}">{svg}'
+        f'<figure class="{name}">{named}{svg}'
         f"<figcaption>{_t(caption)}</figcaption></figure>"
     )
 
@@ -159,7 +173,11 @@ def _meter(part: float | None, method: str) -> str:
         width = (min(max(part, -3.0), 3.0) + 3.0) / 6.0 * 100.0
     else:
         width = min(max(part, 0.0), 100.0)
-    return f'<span class="as-meter"><i style="width:{width:.0f}%"></i></span>'
+    # The same two colours as a company's own page, for the same thing:
+    # top third of the group, bottom third.
+    kind = charts.tone(part) if method != "zscore" else ""
+    name = f"as-meter {kind}" if kind else "as-meter"
+    return f'<span class="{name}"><i style="width:{width:.0f}%"></i></span>'
 
 
 def rank_table(panel, result, start: int = 0, count: int = 50) -> str:
@@ -211,7 +229,7 @@ def rank_table(panel, result, start: int = 0, count: int = 50) -> str:
     )
     group = "its sector" if recipe.within_sector else "the universe"
     return _one_line(
-        '<div class="as-wrap"><table class="as-table">'
+        _WRAP + '<table class="as-table">'
         f"<caption>{scale} Each standing is against {group}. Covered is "
         "the share of the screen, by weight, the company has data for. "
         "vs equal is how many places the weights moved it from an "
@@ -235,7 +253,7 @@ def excluded_table(panel, result, limit: int = 200) -> str:
             f'<td class="said">{_t(reason)}</td></tr>'
         )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         '<th scope="col">Ticker</th><th scope="col">Company</th>'
         '<th scope="col">Why it is not ranked</th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div>'
@@ -263,7 +281,7 @@ def redundancy(panel, result, threshold: float = 0.7) -> str:
         for a, b, rho in pairs[:8]
     )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col">Criterion</th>'
         '<th scope="col" class="num">Rank correlation</th>'
         '<th scope="col">Reading</th></tr></thead>'
@@ -272,6 +290,16 @@ def redundancy(panel, result, threshold: float = 0.7) -> str:
 
 
 # ------------------------------------------------------------------ stock
+
+def _standing(position: float | None, toned: bool) -> str:
+    """The mark and the number it stands for, so the standing can be
+    read as a figure and not only as a position or a colour."""
+    mark = charts.strip(position, toned)
+    if position is None:
+        return mark
+    kind = charts.tone(position) if toned else ""
+    return f'{mark}<span class="as-at {kind}">{position:.0f}</span>'
+
 
 def profile_table(rows: list[dict]) -> str:
     """One family of criteria for one company.
@@ -301,11 +329,11 @@ def profile_table(rows: list[dict]) -> str:
         body.append(
             f'<tr><td>{_t(r["label"])}{tag}{group}</td>'
             f'<td class="num">{_t(r["value"])}</td>'
-            f'<td>{charts.strip(r["universe"], toned)}</td>'
-            f'<td>{charts.strip(r["sector"], toned)}</td></tr>'
+            f'<td>{_standing(r["universe"], toned)}</td>'
+            f'<td>{_standing(r["sector"], toned)}</td></tr>'
         )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table as-profile"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col" class="num">Value</th>'
         '<th scope="col">In the universe</th>'
         '<th scope="col">In its sector</th></tr></thead>'
@@ -322,7 +350,7 @@ def history_table(labels: list[str], rows: list[tuple[str, list[str]]]) -> str:
         for name, values in rows
     )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         f'<th scope="col">Fiscal year</th>{heads}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>"
     )
@@ -363,7 +391,7 @@ def holdings_table(panel, reading) -> str:
             f'<td class="said">{_t(flag)}</td></tr>'
         )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         '<th scope="col">Ticker</th><th scope="col">Company</th>'
         '<th scope="col" class="num">Weight</th>'
         '<th scope="col" class="num">Score</th>'
@@ -394,7 +422,7 @@ def library_table(rows: list[dict]) -> str:
         for r in rows
     )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col">What it measures</th>'
         '<th scope="col">Formula</th><th scope="col">Source</th>'
         '<th scope="col" class="num">Coverage</th></tr></thead>'
@@ -418,7 +446,7 @@ def preview_table(panel, criterion, rows: list[tuple[str, float]]) -> str:
         for t, v in rows
     )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         '<th scope="col">Ticker</th><th scope="col">Company</th>'
         f'<th scope="col" class="num">{_t(criterion.label)}</th></tr></thead>'
         f"<tbody>{body}</tbody></table></div>"
@@ -435,7 +463,7 @@ def data_table(
         for a, b, c in rows
     )
     return _one_line(
-        '<div class="as-wrap"><table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table"><thead><tr>'
         + "".join(f'<th scope="col">{_t(h)}</th>' for h in headers)
         + "</tr></thead>"
         f"<tbody>{body}</tbody></table></div>"

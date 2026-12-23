@@ -75,7 +75,7 @@ def test_it_opens_on_a_first_page_that_says_where_to_go(store_path):
     assert not at.exception
     text = page_text(at)
     assert "Every criterion, weighted your way" in text
-    for way_in in ("Build a screen", "Check a portfolio", "Browse the criteria"):
+    for way_in in ("Build a screen", "Check a portfolio", "The criteria library"):
         assert way_in in text
     assert "Nothing saved yet" in text
     assert "Quality compounder" in text and "Magic formula" in text
@@ -203,7 +203,7 @@ def test_company_names_from_the_sec_are_escaped_everywhere(store_path):
 def test_a_bank_is_left_out_of_a_screen_that_does_not_describe_it(store_path):
     at = _open_example()
     assert "of the screen applies to this kind of company" in page_text(at)
-    tables = [b for b in rendered_markup(at).split('<div class="as-wrap">')
+    tables = [b for b in rendered_markup(at).split('<div class="as-wrap"')
               if "vs equal" in b]
     assert len(tables) == 1, "expected exactly one ranking table"
     assert '<td class="tk">GROW</td>' in tables[0]
@@ -258,7 +258,7 @@ def test_the_company_view_colours_and_orders_what_stands_out(store_path):
     assert not at.exception
     ordered = rendered_markup(at)
     assert ordered != by_family
-    table = next(b for b in ordered.split('<div class="as-wrap">') if "In its sector" in b)
+    table = next(b for b in ordered.split('<div class="as-wrap"') if "In its sector" in b)
     marks = [m for m in ("as-strip good", "as-strip bad") if m in table]
     assert table.index("as-strip good") < table.index("as-strip bad") if len(marks) == 2 else True
     assert "asset-researcher.streamlit.app" in ordered
@@ -278,10 +278,16 @@ def _portfolio():
     return at.run()
 
 
+def _score(at, holdings: str, sizes: str | None = None):
+    at.text_area(key="holdings").set_value(holdings)
+    if sizes:
+        at.radio(key="holding_sizes").set_value(sizes)
+    next(b for b in at.button if b.label == "Score holdings").click()
+    return at.run()
+
+
 def test_holdings_are_read_against_the_screen(store_path):
-    at = _portfolio()
-    at.text_area(key="holdings").set_value("GROW 60\nFLAT 40\nZZZZ 5\n<x> 1")
-    at = at.run()
+    at = _score(_portfolio(), "GROW 60\nFLAT 40\nZZZZ 5\n<x> 1")
     assert not at.exception
     text = page_text(at)
     assert "Portfolio score" in text and "Quality compounder" in text
@@ -298,21 +304,16 @@ def test_a_portfolio_with_no_screen_says_to_build_one(store_path):
 
 def test_share_counts_are_sized_by_price(store_path):
     """Ten shares each of a $60 stock and a $15 one is 80/20, not 50/50."""
-    at = _portfolio()
-    at.text_area(key="holdings").set_value("GROW 10\nFLAT 10")
-    at = at.run()
+    at = _score(_portfolio(), "GROW 10\nFLAT 10")
     assert "50.0%" in page_text(at)
-    at.radio(key="holding_sizes").set_value("Share counts")
-    at = at.run()
+    at = _score(at, "GROW 10\nFLAT 10", "Share counts")
     assert not at.exception
     text = page_text(at)
     assert "80.0%" in text and "20.0%" in text and "50.0%" not in text
 
 
 def test_a_holding_opens_as_a_company(store_path):
-    at = _portfolio()
-    at.text_area(key="holdings").set_value("GROW 60\nFLAT 40")
-    at = at.run()
+    at = _score(_portfolio(), "GROW 60\nFLAT 40")
     at.selectbox(key="holding_open").set_value("FLAT")
     at = at.run()
     at.button(key="holding_go").click()
@@ -462,6 +463,37 @@ def test_an_idea_in_words_becomes_a_formula_to_check_not_a_criterion(store_path,
     assert "cash_margin" in at.session_state["panel"].own_ids()
 
 
+def test_drafting_does_not_put_a_gate_up_in_the_middle_of_a_session(store_path, monkeypatch):
+    """It did, on a local run. Building the model reads the settings,
+    which loads .env, which holds the passphrase as well as the key: the
+    next click met a passphrase screen and the criterion was never added."""
+    import os
+
+    import asset_researcher.config as config
+    from asset_screener.describe import Draft
+
+    def settings_that_load_a_passphrase():
+        os.environ["DEMO_PASSPHRASE"] = "from-dot-env"
+        return object()
+
+    monkeypatch.setattr(config, "get_settings", settings_that_load_a_passphrase)
+    import streamlit
+
+    streamlit.cache_resource.clear()
+    try:
+        at = _describe(monkeypatch, Draft(
+            possible=True, name="Cash margin", formula="fcf / pos(revenue)",
+            unit="pct", better="higher", explanation="Cash per dollar of sales.",
+        ))
+        assert "DEMO_PASSPHRASE" not in os.environ
+        at = at.run()
+        assert "Enter the passphrase" not in page_text(at)
+        assert "Criteria of your own" in page_text(at)
+    finally:
+        os.environ.pop("DEMO_PASSPHRASE", None)
+        streamlit.cache_resource.clear()
+
+
 def test_an_idea_the_data_cannot_answer_is_said_so(store_path, monkeypatch):
     from asset_screener.describe import Draft
 
@@ -542,8 +574,48 @@ def test_a_filter_narrows_the_list_and_says_who_it_removed(store_path):
     ]
     at = at.run()
     assert not at.exception
-    table = next(b for b in rendered_markup(at).split('<div class="as-wrap">')
+    table = next(b for b in rendered_markup(at).split('<div class="as-wrap"')
                  if "vs equal" in b)
     assert '<td class="tk">GROW</td>' in table and '<td class="tk">STDY</td>' in table
     assert '<td class="tk">FLAT</td>' not in table
     assert "Fails the filter on Revenue growth, 5-year" in page_text(at)
+
+
+def test_a_ranking_is_scored_once_and_reused_until_the_screen_changes(store_path, monkeypatch):
+    """Every click reruns the script. Scoring 500 companies again to open
+    a drawer was most of the wait."""
+    import asset_screener.scoring as scoring
+
+    calls = []
+    real = scoring.score
+    monkeypatch.setattr(scoring, "score", lambda *a, **k: calls.append(1) or real(*a, **k))
+    at = _open_example()
+    first = len(calls)
+    assert first >= 1
+    at = at.run()
+    at.session_state["goto"] = ("Company", None)
+    at = at.run()
+    at.session_state["goto"] = ("Screen", None)
+    at = at.run()
+    assert len(calls) == first, "the same screen was scored again"
+    at.number_input(key=at.number_input[0].key).set_value(40.0)
+    at = at.run()
+    assert len(calls) == first + 1, "a changed weight did not rescore"
+
+
+def test_every_view_has_one_page_title_and_no_label_over_a_heading(store_path):
+    at = _open_example()
+    for view in ("Home", "Screen", "Company", "Portfolio", "Library", "Your criteria", "Data"):
+        at.session_state["goto"] = (view, None)
+        at = at.run()
+        markup = rendered_markup(at)
+        assert markup.count("<h1") == 1, f"{view} has {markup.count('<h1')} page titles"
+        assert "ar-brow" not in markup, view
+
+
+def test_the_company_view_opens_on_the_top_of_the_ranking(store_path):
+    at = _open_example()
+    top = at.session_state["_scored"][1].rows[0].ticker
+    at.session_state["goto"] = ("Company", None)
+    at = at.run()
+    assert at.session_state["stock"] == top

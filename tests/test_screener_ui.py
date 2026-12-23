@@ -103,7 +103,10 @@ def test_the_screen_declares_no_colours_or_fonts_of_its_own():
     css = theme.stylesheet()
     assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", css), "a colour that is not a token"
     assert "rgb(" not in css and "hsl(" not in css
-    families = set(re.findall(r"font-family:\s*([^;]+);", css))
+    families = {
+        f.replace("!important", "").strip()
+        for f in re.findall(r"font-family:\s*([^;]+);", css)
+    }
     assert families <= {"var(--sans)", "var(--mono)", "var(--shell-display)"}
     assert css.startswith("<style>") and css.endswith("</style>")
     assert "<link" not in css, "the host's sanitiser drops a sheet that carries one"
@@ -129,3 +132,40 @@ def test_the_ranking_table_marks_what_does_not_apply():
     assert "n/a" in markup and "75% weight" in markup
     assert 'scope="col"' in markup and "<caption>" in markup
     assert ui.excluded_table(p, result).count("<tr>") == 1
+
+
+def test_a_standing_is_printed_as_a_number_beside_its_mark():
+    """Position on a track and a colour were the only reading. The figure
+    is there now, so neither has to be judged by eye."""
+    row = {"label": "Margin", "family": "", "value": "12.0%", "universe": 91.0,
+           "sector": 20.0, "neutral": False, "not_applicable": False}
+    html = ui.profile_table([row])
+    assert '<span class="as-at good">91</span>' in html
+    assert '<span class="as-at bad">20</span>' in html
+    neutral = ui.profile_table([{**row, "neutral": True}])
+    assert "as-at good" not in neutral and '<span class="as-at ">91</span>' in neutral
+
+
+def test_a_table_that_scrolls_can_be_reached_from_the_keyboard():
+    html = ui.profile_table([])
+    assert 'class="as-wrap" tabindex="0" role="region" aria-label=' in html
+
+
+def test_a_heading_carries_no_label_above_it():
+    html = ui.head("Results", note="Ranked on your screen")
+    assert "ar-brow" not in html and "<h2>Results</h2>" in html
+    assert "<h1>Results</h1>" in ui.head("Results", level=1)
+
+
+def test_the_scatter_names_the_companies_it_marks():
+    svg = charts.scatter([("AAA", 90, 80), ("BBB", 10, 20)], "Growth", "Margin", {"AAA"})
+    assert '<text class="mark-label"' in svg and ">AAA</text>" in svg
+    assert ">BBB</text>" not in svg
+    assert "Growth, standing (better" in svg and ">100</text>" in svg
+
+
+def test_a_meter_in_the_ranking_takes_the_same_two_colours():
+    assert 'class="as-meter good"' in ui._meter(80.0, "percentile")
+    assert 'class="as-meter bad"' in ui._meter(10.0, "percentile")
+    assert 'class="as-meter"' in ui._meter(50.0, "percentile")
+    assert 'class="as-meter"' in ui._meter(2.5, "zscore"), "a z-score is not a standing"

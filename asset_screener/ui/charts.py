@@ -86,7 +86,9 @@ def bars(
     """
     if not rows:
         return ""
-    row_h, label_w, value_w, pad = 24, 210, 52, 6
+    row_h, value_w, pad = 24, 52, 6
+    # A wide chart has room to print a long criterion name whole.
+    label_w, longest = (290, 46) if width >= 800 else (210, 32)
     top = max((v for _, v in rows), default=0.0)
     high = high if high is not None else (top or 1.0)
     span = (high - low) or 1.0
@@ -96,7 +98,7 @@ def bars(
     for i, (label, v) in enumerate(rows):
         y = 6 + i * row_h
         w = max(0.0, min(v, high) - low) / span * track
-        shown = label if len(label) <= 32 else label[:31] + "\u2026"
+        shown = label if len(label) <= longest else label[:longest - 1] + "\u2026"
         parts.append(
             f'<text class="label" x="{label_w - 8}" y="{y + 13}" '
             f'text-anchor="end">{escape(shown)}</text>'
@@ -152,39 +154,64 @@ def scatter(
     points: list[tuple[str, float, float]], x_label: str, y_label: str,
     highlight: set[str] | None = None,
 ) -> str:
-    """Two normalised scores against each other, 0 to 100 on both axes."""
+    """Two normalised scores against each other, 0 to 100 on both axes.
+
+    Wide, because it sits under a full-width table, and the highlighted
+    companies are named: a marked dot nobody can identify is a puzzle.
+    """
     if not points:
         return ""
-    size, pad = 360, 30
-    inner = size - 2 * pad
+    width, height = 900, 430
+    left, right, top, bottom = 58, 18, 14, 46
+    inner_w, inner_h = width - left - right, height - top - bottom
     highlight = highlight or set()
-    parts = [
-        f'<rect class="frame" x="{pad}" y="{pad}" width="{inner}" height="{inner}"/>',
-        f'<line class="grid" x1="{pad + inner / 2}" y1="{pad}" '
-        f'x2="{pad + inner / 2}" y2="{pad + inner}"/>',
-        f'<line class="grid" x1="{pad}" y1="{pad + inner / 2}" '
-        f'x2="{pad + inner}" y2="{pad + inner / 2}"/>',
-    ]
-    ordered = sorted(points, key=lambda p: p[0] in highlight)
-    for ticker, x, y in ordered:
+
+    def at(x: float, y: float) -> tuple[float, float]:
+        return (left + min(max(x, 0), 100) / 100 * inner_w,
+                top + inner_h - min(max(y, 0), 100) / 100 * inner_h)
+
+    parts = [f'<rect class="frame" x="{left}" y="{top}" width="{inner_w}" height="{inner_h}"/>']
+    for step in (0, 25, 50, 75, 100):
+        gx, gy = at(step, step)
+        if 0 < step < 100:
+            parts.append(
+                f'<line class="grid" x1="{gx:.1f}" y1="{top}" x2="{gx:.1f}" y2="{top + inner_h}"/>'
+                f'<line class="grid" x1="{left}" y1="{gy:.1f}" x2="{left + inner_w}" y2="{gy:.1f}"/>'
+            )
+        parts.append(
+            f'<text class="tick num" x="{gx:.1f}" y="{top + inner_h + 15}" text-anchor="middle">{step}</text>'
+            f'<text class="tick num" x="{left - 7}" y="{gy + 3.5:.1f}" text-anchor="end">{step}</text>'
+        )
+    named = []
+    for ticker, x, y in sorted(points, key=lambda p: p[0] in highlight):
         if not (math.isfinite(x) and math.isfinite(y)):
             continue
-        cx = pad + min(max(x, 0), 100) / 100 * inner
-        cy = pad + inner - min(max(y, 0), 100) / 100 * inner
-        css = "dot hot" if ticker in highlight else "dot"
-        radius = 4 if ticker in highlight else 2.5
+        cx, cy = at(x, y)
+        hot = ticker in highlight
         parts.append(
-            f'<circle class="{css}" cx="{cx:.1f}" cy="{cy:.1f}" r="{radius}">'
-            f"<title>{escape(ticker)}: {x:.0f}, {y:.0f}</title></circle>"
+            f'<circle class="{"dot hot" if hot else "dot"}" cx="{cx:.1f}" cy="{cy:.1f}" '
+            f'r="{4 if hot else 2.5}"><title>{escape(ticker)}: {x:.0f}, {y:.0f}</title></circle>'
         )
+        if hot:
+            # Named to the left once the dot is near the right edge, so
+            # the ticker stays inside the frame.
+            flip = cx > left + inner_w - 44
+            named.append(
+                f'<text class="mark-label" x="{cx + (-7 if flip else 7):.1f}" y="{cy - 6:.1f}" '
+                f'text-anchor="{"end" if flip else "start"}">{escape(ticker)}</text>'
+            )
+    parts += named
     parts.append(
-        f'<text class="tick" x="{pad + inner / 2}" y="{size - 8}" '
-        f'text-anchor="middle">{escape(x_label)} \u2192</text>'
-        f'<text class="tick" transform="translate(12 {pad + inner / 2}) rotate(-90)" '
-        f'text-anchor="middle">{escape(y_label)} \u2192</text>'
+        f'<text class="axis-title" x="{left + inner_w / 2}" y="{height - 8}" '
+        f'text-anchor="middle">{escape(x_label)}, standing (better \u2192)</text>'
+        f'<text class="axis-title" transform="translate(14 {top + inner_h / 2}) rotate(-90)" '
+        f'text-anchor="middle">{escape(y_label)}, standing (better \u2192)</text>'
     )
-    desc = f"{len(points)} companies plotted on two scores from 0 to 100."
-    return _svg(size, size, f"{y_label} against {x_label}", desc, "".join(parts))
+    desc = (
+        f"{len(points)} companies plotted on two standings from 0 to 100. "
+        f"Marked: {', '.join(sorted(highlight)[:12])}."
+    )
+    return _svg(width, height, f"{y_label} against {x_label}", desc, "".join(parts))
 
 
 # A standing in the top or bottom third is worth a colour. The middle
