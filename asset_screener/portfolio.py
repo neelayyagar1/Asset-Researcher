@@ -22,6 +22,7 @@ class Holdings:
     weights: dict[str, float] = field(default_factory=dict)  # sums to 1
     unknown: list[str] = field(default_factory=list)   # not in the universe
     rejected: list[str] = field(default_factory=list)  # not a ticker at all
+    unpriced: list[str] = field(default_factory=list)  # shares, and no price
 
 
 def normalise_ticker(raw: str) -> str:
@@ -39,7 +40,9 @@ def _as_number(token: str) -> float | None:
     return value if value == value and abs(value) != float("inf") else None
 
 
-def parse_holdings(text: str, universe: set[str]) -> Holdings:
+def parse_holdings(
+    text: str, universe: set[str], prices: dict[str, float] | None = None,
+) -> Holdings:
     """Read a pasted list of holdings.
 
     A ticker, optionally followed by its size, as many times as there
@@ -55,8 +58,12 @@ def parse_holdings(text: str, universe: set[str]) -> Holdings:
     Apple and discarded the rest without a word - found by typing a
     portfolio the way a person types one.
 
-    Whatever the number is - a weight, a share count, a value - it is
-    the position's relative size and the set is normalised to 100%.
+    A weight or a dollar value is the position's relative size as it
+    stands, and the set is normalised to 100%. A share count is not:
+    twenty shares of a $900 stock and twenty of a $50 one are not equal
+    positions. Pass `prices` to say the numbers are share counts; each
+    is multiplied by its price first, and a holding with no price is
+    left out and named rather than sized by a guess.
     With no numbers, or with numbers on only some positions, they are
     equal: a list that sizes half its names is not a portfolio anyone
     means, and equal weights are the one reading that does not guess.
@@ -101,6 +108,14 @@ def parse_holdings(text: str, universe: set[str]) -> Holdings:
     if pending is not None:
         take(pending, pending_size)
 
+    if prices is not None and any(sizes.values()):
+        for ticker in [t for t, s in sizes.items() if s]:
+            price = prices.get(ticker)
+            if price:
+                sizes[ticker] *= price
+            else:
+                out.unpriced.append(ticker)
+                del sizes[ticker]
     if not sizes:
         return out
     stated = [s for s in sizes.values() if s]

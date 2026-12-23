@@ -78,11 +78,15 @@ def histogram(
 def bars(
     rows: list[tuple[str, float]], title: str, reference: float | None = None,
     low: float = 0.0, high: float | None = None, suffix: str = "",
+    width: int = 560, toned: bool = False,
 ) -> str:
-    """Horizontal bars, one per row, with an optional reference line."""
+    """Horizontal bars, one per row, with an optional reference line.
+
+    `toned` colours a bar by which side of the reference it ends on.
+    """
     if not rows:
         return ""
-    width, row_h, label_w, value_w, pad = 560, 24, 210, 52, 6
+    row_h, label_w, value_w, pad = 24, 210, 52, 6
     top = max((v for _, v in rows), default=0.0)
     high = high if high is not None else (top or 1.0)
     span = (high - low) or 1.0
@@ -97,7 +101,8 @@ def bars(
             f'<text class="label" x="{label_w - 8}" y="{y + 13}" '
             f'text-anchor="end">{escape(shown)}</text>'
             f'<rect class="track" x="{label_w}" y="{y + 4}" width="{track}" height="10"/>'
-            f'<rect class="bar" x="{label_w}" y="{y + 4}" width="{w:.1f}" height="10"/>'
+            f'<rect class="bar{_tone(v, reference) if toned else ""}" '
+            f'x="{label_w}" y="{y + 4}" width="{w:.1f}" height="10"/>'
             f'<text class="value" x="{width - pad}" y="{y + 13}" '
             f'text-anchor="end">{v:.0f}{escape(suffix)}</text>'
         )
@@ -182,12 +187,35 @@ def scatter(
     return _svg(size, size, f"{y_label} against {x_label}", desc, "".join(parts))
 
 
-def strip(position: float | None) -> str:
+# A standing in the top or bottom third is worth a colour. The middle
+# third is most companies on most criteria, and colouring it would make
+# every row shout.
+STRONG, WEAK = 200 / 3, 100 / 3
+
+
+def tone(position: float | None) -> str:
+    """"good", "bad" or "" for a 0-100 standing where higher is better."""
+    if position is None or not math.isfinite(position):
+        return ""
+    return "good" if position >= STRONG else "bad" if position <= WEAK else ""
+
+
+def _tone(value: float, reference: float | None) -> str:
+    if reference is None:
+        return ""
+    return " good" if value > reference else " bad" if value < reference else ""
+
+
+def strip(position: float | None, toned: bool = False) -> str:
     """A standing from 0 to 100 as a tick on a short track."""
     if position is None or not math.isfinite(position):
         return '<span class="as-strip empty" aria-hidden="true"></span>'
     at = min(max(position, 0.0), 100.0)
+    kind = tone(at) if toned else ""
+    said = {"good": ", strong", "bad": ", weak"}.get(kind, "")
+    name = f"as-strip {kind}" if kind else "as-strip"
     return (
-        f'<span class="as-strip" role="img" aria-label="{at:.0f} out of 100">'
+        f'<span class="{name}" role="img" '
+        f'aria-label="{at:.0f} out of 100{said}">'
         f'<i style="left:{at:.1f}%"></i></span>'
     )

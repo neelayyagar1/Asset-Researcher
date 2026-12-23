@@ -51,6 +51,19 @@ from asset_screener.engine import Panel
 RECIPE_VERSION = 1
 MAX_RECIPE_ITEMS = 200
 METHODS = ("percentile", "zscore")
+
+# How a company's standings on the chosen criteria become one score.
+#
+#   average    the weighted mean. Strength on one criterion makes up
+#              for weakness on another.
+#   geometric  the weighted geometric mean. A weak criterion drags the
+#              score down more than a strong one lifts it, so it favours
+#              companies with no bad marks. Needs scores above zero, so
+#              percentiles only.
+#   weakest    the lowest standing among the criteria with a weight.
+#              A company is as good as its worst mark; weights only say
+#              which criteria count.
+COMBINES = ("average", "geometric", "weakest")
 OPERATORS = (">=", "<=", ">", "<", "between")
 
 # Beyond this many standard deviations a value says "outlier" and no
@@ -109,6 +122,7 @@ class Recipe:
     method: str = "percentile"
     min_coverage: float = DEFAULT_MIN_COVERAGE
     description: str = ""
+    combine: str = "average"
 
     def to_dict(self) -> dict:
         return {
@@ -116,6 +130,7 @@ class Recipe:
             "name": self.name,
             "description": self.description,
             "method": self.method,
+            "combine": self.combine,
             "within_sector": self.within_sector,
             "min_coverage": self.min_coverage,
             "sectors": list(self.sectors),
@@ -143,6 +158,13 @@ class Recipe:
         method = raw.get("method", "percentile")
         if method not in METHODS:
             raise RecipeError(f"Unknown scoring method {method!r}.")
+        combine = raw.get("combine", "average")
+        if combine not in COMBINES:
+            raise RecipeError(f"Unknown way of combining criteria {combine!r}.")
+        if combine == "geometric" and method != "percentile":
+            raise RecipeError(
+                "A geometric mean needs percentile scores; z-scores go below zero."
+            )
         for key in ("picks", "filters", "sectors"):
             held = raw.get(key) or []
             if not isinstance(held, list) or len(held) > MAX_RECIPE_ITEMS:
@@ -189,6 +211,7 @@ class Recipe:
             sectors=[str(s) for s in raw.get("sectors") or []],
             within_sector=bool(raw.get("within_sector", False)),
             method=method,
+            combine=combine,
             min_coverage=min(max(coverage, 0.0), 1.0),
         )
 
@@ -342,11 +365,17 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
         )
     if recipe.method not in METHODS:
         raise RecipeError(f"Unknown scoring method {recipe.method!r}.")
+    if recipe.combine not in COMBINES:
+        raise RecipeError(f"Unknown way of combining criteria {recipe.combine!r}.")
+    if recipe.combine == "geometric" and recipe.method != "percentile":
+        raise RecipeError(
+            "A geometric mean needs percentile scores; z-scores go below zero."
+        )
     seen: set[str] = set()
     for pick in active:
         if pick.criterion in seen:
             raise RecipeError(
-                f"'{pick.criterion}' is in the recipe twice."
+                f"'{pick.criterion}' is in the screen twice."
             )
         seen.add(pick.criterion)
     for flt in recipe.filters:
@@ -402,6 +431,8 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
         total = 0.0
         flat_total = 0.0
         flat_count = 0
+        log_total = 0.0
+        lowest: float | None = None
         parts: dict[str, float | None] = {}
         values: dict[str, float | None] = {}
         for pick in active:
@@ -417,6 +448,10 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
                 continue
             covered += pick.weight
             total += pick.weight * part
+            # A percentile of zero would make the whole product zero
+            # whatever else the company did; half a point is the floor.
+            log_total += pick.weight * math.log(max(part, 0.5))
+            lowest = part if lowest is None else min(lowest, part)
             flat_total += part
             flat_count += 1
         if applicable == 0:
@@ -430,16 +465,22 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
         if covered == 0 or coverage < recipe.min_coverage - 1e-9:
             if applicable / recipe_weight < recipe.min_coverage - 1e-9:
                 result.excluded[ticker] = (
-                    f"Only {applicable / recipe_weight:.0%} of the recipe "
+                    f"Only {applicable / recipe_weight:.0%} of the screen "
                     f"applies to this kind of company"
                 )
             else:
                 result.excluded[ticker] = (
-                    f"Data for only {coverage:.0%} of the recipe by weight"
+                    f"Data for only {coverage:.0%} of the screen by weight"
                 )
             continue
+        if recipe.combine == "geometric":
+            combined = math.exp(log_total / covered)
+        elif recipe.combine == "weakest":
+            combined = lowest if lowest is not None else 0.0
+        else:
+            combined = total / covered
         scored.append(Scored(
-            ticker=ticker, score=total / covered, rank=0, coverage=coverage,
+            ticker=ticker, score=combined, rank=0, coverage=coverage,
             parts=parts, values=values,
         ))
         equal[ticker] = flat_total / flat_count

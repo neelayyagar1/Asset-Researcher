@@ -116,7 +116,7 @@ def test_a_recipe_that_mostly_does_not_describe_a_company_cannot_rank_it():
     result = score(p, Recipe(picks=[Pick(c) for c in values]))
     assert "BANK" not in result.by_ticker()
     assert result.excluded["BANK"] == (
-        "Only 25% of the recipe applies to this kind of company"
+        "Only 25% of the screen applies to this kind of company"
     )
 
 
@@ -266,3 +266,54 @@ def test_a_screen_file_cannot_carry_an_unbounded_list():
         Recipe.from_dict({"picks": [{"criterion": "q"}] * 5000})
     with pytest.raises(RecipeError):
         Recipe.from_dict({"picks": "q"})
+
+
+# --- How the criteria become one score ---
+
+LOPSIDED = {
+    # A is brilliant on x and poor on y. B is good on both.
+    "x": {"A": 100, "B": 60, "C": 40, "D": 20, "E": 10},
+    "y": {"A": 15, "B": 60, "C": 40, "D": 20, "E": 10},
+}
+
+
+def _order(combine: str, method: str = "percentile") -> list[str]:
+    recipe = Recipe(picks=[Pick("x", 3), Pick("y", 1)], combine=combine, method=method)
+    return [r.ticker for r in score(panel(LOPSIDED), recipe).rows]
+
+
+def test_an_average_lets_one_strength_carry_a_weakness():
+    assert _order("average")[0] == "A"
+
+
+def test_the_weakest_mark_decides_when_asked_to():
+    result = score(panel(LOPSIDED), Recipe(
+        picks=[Pick("x", 3), Pick("y", 1)], combine="weakest"))
+    assert result.rows[0].ticker == "B"
+    by = result.by_ticker()
+    assert by["A"].score == pytest.approx(min(by["A"].parts.values()))
+
+
+def test_a_geometric_mean_sits_between_the_average_and_the_weakest():
+    scores = {}
+    for combine in ("average", "geometric", "weakest"):
+        result = score(panel(LOPSIDED), Recipe(
+            picks=[Pick("x", 1), Pick("y", 1)], combine=combine))
+        scores[combine] = result.by_ticker()["A"].score
+    assert scores["weakest"] < scores["geometric"] < scores["average"]
+
+
+def test_the_default_is_the_weighted_average_and_old_screens_still_open():
+    assert Recipe().combine == "average"
+    opened = Recipe.from_dict({"picks": [{"criterion": "x", "weight": 1}]})
+    assert opened.combine == "average"
+    assert Recipe.from_dict(Recipe(combine="weakest").to_dict()).combine == "weakest"
+
+
+def test_a_geometric_mean_of_z_scores_is_refused_in_words():
+    with pytest.raises(RecipeError, match="percentile"):
+        _order("geometric", method="zscore")
+    with pytest.raises(RecipeError):
+        Recipe.from_dict({"combine": "geometric", "method": "zscore"})
+    with pytest.raises(RecipeError):
+        Recipe.from_dict({"combine": "product"})

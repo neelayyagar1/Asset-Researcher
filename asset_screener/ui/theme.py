@@ -95,6 +95,40 @@ table.as-table caption { caption-side: bottom; text-align: left;
 .as-strip i { position: absolute; top: 0; width: 2px; height: 11px;
   background: var(--shell-ink); transform: translateX(-1px); }
 .as-strip.empty { border-bottom-style: dashed; }
+/* Strong and weak, in the shell's own positive and negative: the only
+   two hues in the screen beside the accent, and they mean one thing
+   each - top third, bottom third. */
+.as-strip.good { border-bottom-color: var(--positive); }
+.as-strip.good i { background: var(--positive); width: 3px; }
+.as-strip.bad { border-bottom-color: var(--negative); }
+.as-strip.bad i { background: var(--negative); width: 3px; }
+svg.as-chart .bar.good { fill: var(--positive); }
+svg.as-chart .bar.bad { fill: var(--negative); }
+
+.as-standouts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px;
+  margin: 14px 0 4px; max-width: 760px; }
+.as-standouts h4 { font-family: var(--sans); font-size: 11px; font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase; margin: 0 0 4px; }
+.as-standouts h4.good, .as-standouts b.good { color: var(--positive); }
+.as-standouts h4.bad, .as-standouts b.bad { color: var(--negative); }
+.as-standouts ul { list-style: none; margin: 0; padding: 0;
+  border-top: 1px solid var(--shell-line-2); }
+.as-standouts li { display: flex; justify-content: space-between;
+  font-family: var(--sans); font-size: 13px; color: var(--shell-ink);
+  padding: 5px 0; border-bottom: 1px solid var(--shell-line-2); }
+.as-standouts li b { font-family: var(--mono); font-weight: 600; }
+.as-standouts li.quiet { color: var(--shell-mute); }
+
+.as-step { border-top: 1px solid var(--shell-ink); padding-top: 10px;
+  margin-top: 8px; min-height: 92px; }
+.as-step h3 { font-family: var(--shell-display); font-weight: 300;
+  font-size: 22px; margin: 0 0 4px; color: var(--shell-ink); }
+.as-step p { font-family: var(--sans); font-size: 13px; line-height: 1.5;
+  color: var(--shell-soft); margin: 0; }
+.as-share { font-family: var(--mono); font-size: 12.5px;
+  color: var(--shell-mute); }
+.as-quiet { font-family: var(--sans); font-size: 13px;
+  color: var(--shell-soft); }
 
 /* ------------------------------------------------------------- stats */
 .as-stats { display: grid;
@@ -129,6 +163,9 @@ table.as-table caption { caption-side: bottom; text-align: left;
 
 /* ------------------------------------------------------------ charts */
 .as-figure { margin: 14px 0 6px; max-width: 560px; }
+.as-figure.wide { max-width: 900px; }
+.as-figure.wide figcaption { font-size: 13px; max-width: 640px; }
+.as-step p { margin-bottom: 10px; }
 .as-figure figcaption { font-family: var(--sans); font-size: 11.5px;
   color: var(--shell-mute); margin-top: 4px; line-height: 1.5; }
 svg.as-chart { width: 100%; height: auto; display: block; }

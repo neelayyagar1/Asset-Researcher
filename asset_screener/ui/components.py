@@ -74,6 +74,30 @@ def opening(companies: int, criteria: int) -> str:
     )
 
 
+def step(title: str, said: str) -> str:
+    """One of the first page's three ways in."""
+    return _one_line(
+        f'<div class="as-step"><h3>{_t(title)}</h3><p>{_t(said)}</p></div>'
+    )
+
+
+def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) -> str:
+    """Where a company is furthest from the middle, both ways."""
+    def column(title: str, kind: str, items: list[tuple[str, float]]) -> str:
+        rows = "".join(
+            f'<li><span>{_t(label)}</span><b class="{kind}">{at:.0f}</b></li>'
+            for label, at in items
+        ) or '<li class="quiet">Nothing in this third</li>'
+        return f'<div><h4 class="{kind}">{_t(title)}</h4><ul>{rows}</ul></div>'
+
+    return _one_line(
+        '<div class="as-standouts">'
+        + column("Strongest", "good", strong)
+        + column("Weakest", "bad", weak)
+        + "</div>"
+    )
+
+
 def head(title: str, eyebrow: str = "", note: str = "") -> str:
     brow = f'<div class="ar-brow">{_t(eyebrow)}</div>' if eyebrow else ""
     sub = f"<p>{_t(note)}</p>" if note else ""
@@ -90,11 +114,14 @@ def note(text: str) -> str:
     return f'<p class="as-note">{text}</p>'
 
 
-def figure(svg: str, caption: str) -> str:
+def figure(svg: str, caption: str, wide: bool = False) -> str:
+    """A chart and its caption. `wide` lets it run the width of a table
+    above it instead of the narrow measure a chart beside text keeps."""
     if not svg:
         return ""
+    name = "as-figure wide" if wide else "as-figure"
     return _one_line(
-        f'<figure class="as-figure">{svg}'
+        f'<figure class="{name}">{svg}'
         f"<figcaption>{_t(caption)}</figcaption></figure>"
     )
 
@@ -186,7 +213,7 @@ def rank_table(panel, result, start: int = 0, count: int = 50) -> str:
     return _one_line(
         '<div class="as-wrap"><table class="as-table">'
         f"<caption>{scale} Each standing is against {group}. Covered is "
-        "the share of the recipe, by weight, the company has data for. "
+        "the share of the screen, by weight, the company has data for. "
         "vs equal is how many places the weights moved it from an "
         "equal-weighted ranking.</caption>"
         '<thead><tr><th scope="col">#</th><th scope="col">Ticker</th>'
@@ -251,13 +278,20 @@ def profile_table(rows: list[dict]) -> str:
 
     Each row: label, value, standing in the universe, standing in its
     sector. A neutral criterion has no better direction, so its strip
-    shows plain position and says so.
+    shows plain position and says so. A standing in the top third is
+    green and one in the bottom third red; a neutral criterion has no
+    good end, so it is never coloured.
     """
     body = []
     for r in rows:
+        toned = not r["neutral"]
+        group = (
+            f'<small class="quiet"> {_t(r["family"])}</small>'
+            if r.get("family") else ""
+        )
         if r["not_applicable"]:
             body.append(
-                f'<tr><td>{_t(r["label"])}</td>'
+                f'<tr><td>{_t(r["label"])}{group}</td>'
                 f'<td class="num quiet">{fmt.NOT_APPLICABLE}</td>'
                 '<td class="quiet" colspan="2">Does not describe this kind '
                 "of company</td></tr>"
@@ -265,10 +299,10 @@ def profile_table(rows: list[dict]) -> str:
             continue
         tag = ' <span class="quiet">(position only)</span>' if r["neutral"] else ""
         body.append(
-            f'<tr><td>{_t(r["label"])}{tag}</td>'
+            f'<tr><td>{_t(r["label"])}{tag}{group}</td>'
             f'<td class="num">{_t(r["value"])}</td>'
-            f'<td>{charts.strip(r["universe"])}</td>'
-            f'<td>{charts.strip(r["sector"])}</td></tr>'
+            f'<td>{charts.strip(r["universe"], toned)}</td>'
+            f'<td>{charts.strip(r["sector"], toned)}</td></tr>'
         )
     return _one_line(
         '<div class="as-wrap"><table class="as-table"><thead><tr>'

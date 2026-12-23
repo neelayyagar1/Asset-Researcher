@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1162 tests, no network, about two minutes. Every fix below was
+1197 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -874,14 +874,50 @@ pushed: `main` deploys the live site the PM has the link to.
 
 ## What it is, in one paragraph
 
-Five hundred companies, a hundred and eleven criteria, and a recipe.
+Five hundred companies, a hundred and eleven criteria, and a screen.
 The reader chooses criteria, gives each a weight and a direction, and
-optionally filters; every company is scored on that recipe and ranked,
+optionally filters; every company is scored on that screen and ranked,
 against the whole universe or against its own sector. They can open any
 company to see where it stands on everything, paste in a portfolio to
-read it against the same recipe, write a criterion of their own as a
-formula, or upload their own data as one. Nothing in it calls a model,
-so using it costs nothing.
+read it against the same screen, and add a criterion of their own by
+describing it, writing a formula, or uploading their own data. Ranking
+calls no model and costs nothing. The one place a model is used is
+"Draft a formula", which turns a sentence into a formula for the reader
+to check; the numbers are still plain arithmetic on the filings.
+
+("Recipe" was the working name. The app says "screen" everywhere now;
+the code still says `Recipe`.)
+
+## What changed after your first read
+
+- **Home.** The app opens on a first page like Asset Researcher's:
+  three ways in, your saved screens, then the examples. It used to open
+  on a preset already ranked, which is why "Ranking: Quality
+  compounder" made no sense.
+- **Building a screen.** One search box for criteria plus "Browse all",
+  which lists every criterion by family. Weights sit in one plain list.
+  A new screen starts empty; the examples are on Home.
+- **How scores combine.** Three choices: weighted average (default),
+  geometric mean (a weak criterion costs more), or weakest criterion
+  (a company is only as good as its worst mark).
+- **Saved screens** are files in `data/screener/screens/`, which git
+  ignores. They are shared by everyone using one copy of the app, which
+  is right for one desk and would need accounts for more.
+- **Company.** Strong marks are green, weak ones red, with the five
+  strongest and weakest listed at the top and an option to sort by
+  strength. Criteria with no better direction are never coloured.
+- **Portfolio.** You say whether the numbers are weights, dollar values
+  or share counts; share counts are multiplied by price. A holding can
+  be opened as a company. The chart is full width under the table.
+- **Describe a criterion.** A sentence becomes a formula, checked by
+  the same parser as a typed one and added only when the reader presses
+  Add. It needs `ANTHROPIC_API_KEY`. I could not try it against the
+  real model here: the key in `.env` was refused (401, invalid key) on
+  2026-12-22. It is tested with a stand-in model.
+- **Data** is now one short table of sources, with the audit and the
+  limits folded away.
+- A bug this found: editing a screen and then opening another view
+  threw the edits away. Fixed, with a test.
 
 ## Running it
 
@@ -1190,7 +1226,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 289 tests on the screen, no network, in the main suite. The
+- 324 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
@@ -1215,7 +1251,7 @@ Verified, and how:
   2 July 2025, Oracle +36% and Synopsys -36% on 10 September 2025,
   UnitedHealth -22% on 17 April 2025. There are 94 moves over 22%; they
   were not each read against the news.
-- All six views were opened in a browser on real data.
+- All seven views were opened in a browser on real data.
 
 Not verified, and worth knowing before you say otherwise:
 

@@ -22,11 +22,13 @@ from asset_researcher.ui import components as shell_ui
 from asset_researcher.ui import theme as shell_theme
 from asset_screener import audit
 from asset_screener import gate as gate_module
+from asset_screener import saved
 from asset_screener.concepts import load_concepts
+from asset_screener.describe import MAX_PER_SESSION, DescribeError, draft, system_prompt
 from asset_screener.engine import SessionPanel, build_panel
 from asset_screener.formula import FUNCTION_HELP, FormulaError
 from asset_screener.library import (
-    FAMILIES, load_library, make_criterion, sources_of,
+    FAMILIES, SCALARS, load_library, make_criterion, sources_of,
 )
 from asset_screener.portfolio import parse_holdings, read_portfolio
 from asset_screener.scoring import (
@@ -43,10 +45,24 @@ ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("SCREENER_DB") or ROOT / "data" / "screener" / "screener.db")
 PRESETS_PATH = ROOT / "asset_screener" / "config" / "presets.yaml"
 
-VIEWS = ("Screen", "Company", "Portfolio", "Library", "Your criteria", "Data")
+VIEWS = ("Home", "Screen", "Company", "Portfolio", "Library", "Your criteria", "Data")
 HIGHER, LOWER = "Higher is better", "Lower is better"
 UNIVERSE, SECTOR = "The whole universe", "Its own sector"
 PERCENTILE, ZSCORE = "Percentile rank", "Z-score"
+COMBINE_LABELS = {
+    "average": "Weighted average",
+    "geometric": "Geometric mean",
+    "weakest": "Weakest criterion",
+}
+COMBINE_HELP = {
+    "average": "Strength on one criterion makes up for weakness on another.",
+    "geometric": "A weak criterion costs more than a strong one earns, so it "
+                 "favours companies with no bad marks.",
+    "weakest": "A company scores its worst mark among the criteria. Weights "
+               "only decide which criteria count.",
+}
+SCREENS_DIR = saved.directory(ROOT)
+RESEARCHER_URL = "https://asset-researcher.streamlit.app"
 
 MAX_CUSTOM = 40
 
@@ -153,6 +169,19 @@ if held is None or held.base is not BASE:
 PANEL: SessionPanel = st.session_state["panel"]
 LIBRARY = load_library()
 
+# Streamlit forgets a widget's value on any run that does not draw the
+# widget. The screen is built on one view and read on three others, so
+# leaving the Screen view threw the reader's criteria away and the next
+# visit silently put the first example back. Writing a value to itself
+# makes it ordinary session state, which is kept.
+_KEPT = (
+    "picks", "recipe_name", "within", "sectors", "method", "combine",
+    "min_coverage", "holdings", "holding_sizes", "stock", "profile_order",
+)
+for _key in list(st.session_state):
+    if _key in _KEPT or str(_key).startswith(("w::", "d::")):
+        st.session_state[_key] = st.session_state[_key]
+
 
 # ------------------------------------------------------------ recipe state
 
@@ -192,6 +221,7 @@ def _load_recipe(recipe: Recipe) -> list[str]:
         s for s in recipe.sectors if s in _sectors()
     ]
     st.session_state["method"] = ZSCORE if recipe.method == "zscore" else PERCENTILE
+    st.session_state["combine"] = recipe.combine
     st.session_state["min_coverage"] = int(round(recipe.min_coverage * 100))
     st.session_state["filters"] = [
         {"criterion": f.criterion, "op": f.op, "value": f.value, "upper": f.upper}
@@ -228,6 +258,7 @@ def _recipe_from_state() -> Recipe:
         sectors=list(st.session_state.get("sectors", [])),
         within_sector=st.session_state.get("within") == SECTOR,
         method="zscore" if st.session_state.get("method") == ZSCORE else "percentile",
+        combine=st.session_state.get("combine") or "average",
         min_coverage=st.session_state.get(
             "min_coverage", int(round(DEFAULT_MIN_COVERAGE * 100))
         ) / 100.0,
@@ -263,7 +294,17 @@ def _add_formula(spec: dict) -> None:
 
 
 if "picks" not in st.session_state:
-    _load_recipe(Recipe.from_dict(_presets()[0]))
+    # A blank screen. The examples are on the first page for whoever
+    # wants one; what goes in a screen is the reader's own business.
+    _load_recipe(Recipe())
+
+# Criteria chosen in the browse dialog, applied here because a widget's
+# value can only be set before the widget is drawn.
+if st.session_state.pop("pending_clear", False):
+    _load_recipe(Recipe())
+chosen = st.session_state.pop("pending_picks", None)
+if chosen is not None:
+    st.session_state["picks"] = [c for c in chosen if c in PANEL.criteria]
 
 # A view change asked for by a button. Applied before the navigation
 # widget exists, which is the only moment its state can be set.
@@ -293,77 +334,144 @@ def _scored(recipe: Recipe):
 
 # ----------------------------------------------------------------- screen
 
-def _recipe_builder() -> None:
-    presets = _presets()
-    names = [p["name"] for p in presets]
-    row = st.columns([2, 0.8, 2.6], vertical_alignment="bottom")
-    choice = row[0].selectbox("Start from", names, key="preset_choice")
-    if row[1].button("Load", use_container_width=True, key="preset_load"):
-        _load_recipe(Recipe.from_dict(presets[names.index(choice)]))
-        st.rerun()
-    row[2].text_input("Screen name", key="recipe_name")
-    described = presets[names.index(choice)].get("description", "")
-    if described:
-        st.caption(f"{choice}: {described}")
+def _save_payload() -> dict:
+    recipe = _recipe_from_state()
+    payload = recipe.to_dict()
+    payload["custom"] = _own_specs()
+    return payload
 
-    st.multiselect(
+
+@st.dialog("Browse criteria", width="large")
+def _browse_dialog() -> None:
+    """Every criterion, by family, as a tick list."""
+    current = list(st.session_state.get("picks", []))
+    options = _criterion_options()
+    families = [f for f in FAMILIES if any(PANEL.criteria[c].family == f for c in options)]
+    extra = sorted({PANEL.criteria[c].family for c in options} - set(families))
+    ticked: dict[str, bool] = {}
+    for tab, name in zip(st.tabs(families + extra), families + extra):
+        with tab:
+            cols = st.columns(2)
+            members = [c for c in options if PANEL.criteria[c].family == name]
+            for index, cid in enumerate(members):
+                criterion = PANEL.criteria[cid]
+                ticked[cid] = cols[index % 2].checkbox(
+                    criterion.label, key=f"br::{cid}",
+                    help=criterion.description or None,
+                )
+    count = sum(1 for on in ticked.values() if on)
+    if st.button(f"Use these {count} criteria", type="primary", key="browse_use"):
+        kept = [c for c in current if ticked.get(c)]
+        added = [c for c in options if ticked.get(c) and c not in kept]
+        st.session_state["pending_picks"] = kept + added
+        st.rerun()
+
+
+def _screen_builder() -> None:
+    top = st.columns([3.2, 0.8, 0.9, 0.8], vertical_alignment="bottom")
+    top[0].text_input("Screen name", key="recipe_name")
+    if top[1].button("Save", use_container_width=True, key="screen_save",
+                     help="Keeps this screen on the Home page."):
+        try:
+            kept = saved.save(SCREENS_DIR, _save_payload())
+            st.session_state["flash"] = ("success", "Saved", f"{kept.name} is on the Home page.")
+        except (OSError, ValueError) as problem:
+            st.session_state["flash"] = ("error", "Not saved", str(problem))
+        st.rerun()
+    name = st.session_state.get("recipe_name") or "screen"
+    top[2].download_button(
+        "Download", data=json.dumps(_save_payload(), indent=2),
+        file_name=f"{saved.slug_for(name)}.screen.json", mime="application/json",
+        use_container_width=True, key="screen_download",
+        help="The same screen as a file, to keep or send. Open it from Home.",
+    )
+    if top[3].button("Clear", use_container_width=True, key="screen_clear"):
+        st.session_state["pending_clear"] = True
+        st.rerun()
+
+    row = st.columns([5, 1], vertical_alignment="bottom")
+    row[0].multiselect(
         "Criteria", _criterion_options(), key="picks",
         format_func=_option_label,
-        placeholder="Choose what to rank on",
-        help="Everything in the library, grouped by family. Add your own "
-             "under Your criteria.",
+        placeholder="Type to search: margin, growth, insider buying...",
     )
-    picks = [c for c in st.session_state.get("picks", []) if c in PANEL.criteria]
-    if picks:
-        write(ui.note(
-            "Weights are relative: 20 and 10 means the first counts twice "
-            "as much. They are normalised to 100%."
-        ))
-    # Two criteria to a row. One to a row put eight criteria in a column
-    # a third of the page wide, with the ranking squeezed beside it and
-    # the space under the recipe empty.
-    halves = st.columns(2, gap="large")
-    for index, cid in enumerate(picks):
-        criterion = PANEL.criteria[cid]
-        cols = halves[index % 2].columns([2.6, 1.1, 1.9], vertical_alignment="center")
-        # Escaped: a label can arrive in a screen file somebody else
-        # sent, and this block is rendered as markup.
-        cols[0].markdown(
-            f"<b>{ui.text(criterion.label)}</b><br>"
-            f"<span style='font-size:11.5px;color:var(--shell-mute)'>"
-            f"{ui.text(criterion.family)}</span>",
-            unsafe_allow_html=True,
-        )
-        if f"w::{cid}" not in st.session_state:
-            st.session_state[f"w::{cid}"] = 10.0
-        cols[1].number_input(
-            f"Weight for {criterion.label}", min_value=0.0, max_value=1000.0,
-            step=5.0, key=f"w::{cid}", label_visibility="collapsed",
-        )
-        if f"d::{cid}" not in st.session_state:
-            st.session_state[f"d::{cid}"] = (
-                HIGHER if criterion.better == "higher"
-                else LOWER if criterion.better == "lower" else None
-            )
-        cols[2].selectbox(
-            f"Direction for {criterion.label}", [HIGHER, LOWER],
-            key=f"d::{cid}", label_visibility="collapsed",
-            placeholder="Which way is better?",
-        )
+    if row[1].button("Browse all", use_container_width=True, key="browse_open"):
+        held = set(st.session_state.get("picks", []))
+        for cid in PANEL.criteria:
+            st.session_state[f"br::{cid}"] = cid in held
+        _browse_dialog()
 
-    row = st.columns([1.4, 2.6])
-    row[0].radio("Rank each company against", [UNIVERSE, SECTOR], key="within",
+    picks = [c for c in st.session_state.get("picks", []) if c in PANEL.criteria]
+    if not picks:
+        return
+    left, right = st.columns([1.7, 1], gap="large")
+    with left:
+        write(ui.family("Weights"))
+        for cid in picks:
+            if f"w::{cid}" not in st.session_state:
+                st.session_state[f"w::{cid}"] = 10.0
+            if f"d::{cid}" not in st.session_state:
+                better = PANEL.criteria[cid].better
+                st.session_state[f"d::{cid}"] = (
+                    HIGHER if better == "higher" else LOWER if better == "lower" else None
+                )
+        total = sum(float(st.session_state.get(f"w::{c}") or 0.0) for c in picks)
+        for cid in picks:
+            criterion = PANEL.criteria[cid]
+            cols = st.columns([3, 1.2, 0.7, 1.9], vertical_alignment="center")
+            # Escaped: a label can arrive in a screen file somebody else
+            # sent, and this block is rendered as markup.
+            cols[0].markdown(
+                f"<b>{ui.text(criterion.label)}</b><br>"
+                f"<span style='font-size:11.5px;color:var(--shell-mute)'>"
+                f"{ui.text(criterion.family)}</span>",
+                unsafe_allow_html=True,
+            )
+            cols[1].number_input(
+                f"Weight for {criterion.label}", min_value=0.0, max_value=1000.0,
+                step=5.0, key=f"w::{cid}", label_visibility="collapsed",
+            )
+            weight = float(st.session_state.get(f"w::{cid}") or 0.0)
+            share = f"{weight / total:.0%}" if total > 0 else "0%"
+            cols[2].markdown(
+                f"<span class='as-share'>{share}</span>", unsafe_allow_html=True,
+            )
+            cols[3].selectbox(
+                f"Direction for {criterion.label}", [HIGHER, LOWER],
+                key=f"d::{cid}", label_visibility="collapsed",
+                placeholder="Which way is better?",
+            )
+    with right:
+        write(ui.family("Scoring"))
+        st.radio("Compare each company with", [UNIVERSE, SECTOR], key="within",
                  horizontal=True)
-    row[1].multiselect("Sectors", _sectors(), key="sectors",
+        st.multiselect("Sectors", _sectors(), key="sectors",
                        placeholder="Every sector")
-    drawers = st.columns(3)
-    _filters_drawer(drawers[0])
-    _method_drawer(drawers[1])
-    _save_drawer(drawers[2])
+        if st.session_state.get("combine") not in COMBINE_LABELS:
+            st.session_state["combine"] = "average"
+        combine = st.selectbox(
+            "Combine the criteria by", list(COMBINE_LABELS), key="combine",
+            format_func=COMBINE_LABELS.get,
+        )
+        write(ui.note(COMBINE_HELP[combine]))
+        with st.expander("More"):
+            st.radio(
+                "Score each criterion as a", [PERCENTILE, ZSCORE], key="method",
+                help="A percentile rank ignores outliers and is the default. "
+                     "A z-score lets the size of a difference count.",
+            )
+            if "min_coverage" not in st.session_state:
+                st.session_state["min_coverage"] = int(round(DEFAULT_MIN_COVERAGE * 100))
+            st.slider(
+                "Rank a company only if it has data for at least this share "
+                "of the screen (%)", 10, 100, key="min_coverage", step=1,
+            )
+    _filters_drawer(st)
 
 
 def _filters_drawer(column) -> None:
-    with column.expander("Filters"):
+    count = len(st.session_state.get("filters", []))
+    with column.expander(f"Filters ({count})" if count else "Filters"):
         write(ui.note(
             "A filter removes companies from the list. It does not change "
             "anyone's score: standings are always against the whole group."
@@ -412,46 +520,6 @@ def _filters_drawer(column) -> None:
 
 
 
-def _method_drawer(column) -> None:
-    with column.expander("Scoring method"):
-        st.radio(
-            "Turn each criterion into a score by", [PERCENTILE, ZSCORE],
-            key="method",
-            help="Percentile rank is immune to outliers and is the default. "
-                 "Z-score lets the size of a difference count, with the "
-                 "extreme 1% at each end pulled in.",
-        )
-        if "min_coverage" not in st.session_state:
-            st.session_state["min_coverage"] = int(round(DEFAULT_MIN_COVERAGE * 100))
-        st.slider(
-            "Rank a company only if it has data for at least this share of "
-            "the recipe (%)", 10, 100, key="min_coverage", step=1,
-        )
-
-
-
-def _save_drawer(column) -> None:
-    with column.expander("Save or open a screen"):
-        recipe = _recipe_from_state()
-        payload = recipe.to_dict()
-        payload["custom"] = _own_specs()
-        slug = re.sub(r"[^a-z0-9]+", "-", recipe.name.lower()).strip("-") or "screen"
-        st.download_button(
-            "Save this screen", data=json.dumps(payload, indent=2),
-            file_name=f"{slug}.screen.json", mime="application/json",
-            use_container_width=True,
-            help="The criteria, weights, filters and any formulas of your "
-                 "own. Uploaded data is not saved in it.",
-        )
-        opened = st.file_uploader("Open a saved screen", type=["json"],
-                                  key="recipe_file")
-        if opened is not None:
-            token = f"{opened.name}:{opened.size}"
-            if st.session_state.get("recipe_file_seen") != token:
-                st.session_state["recipe_file_seen"] = token
-                _open_saved(opened.getvalue())
-
-
 def _open_saved(raw: bytes) -> None:
     if len(raw) > MAX_UPLOAD_BYTES:
         st.session_state["flash"] = ("error", "Refused", "That file is too large to be a saved screen.")
@@ -485,6 +553,7 @@ def _open_saved(raw: bytes) -> None:
         ("warning", "Opened with gaps", " ".join(problems)) if problems
         else ("success", "Opened", f"Loaded {recipe.name}.")
     )
+    st.session_state["goto"] = ("Screen", None)
     st.rerun()
 
 
@@ -509,7 +578,7 @@ def _results(recipe: Recipe) -> None:
         ("Ranked", f"{len(result.rows):,}", f"of {result.compared:,} companies"),
         ("Not ranked", f"{len(result.excluded):,}", "filtered out or short of data"),
         ("Median coverage", fmt.share(coverage[len(coverage) // 2]),
-         "share of the recipe with data"),
+         "share of the screen with data"),
         ("Top score", fmt.score(scores[0], recipe.method), result.rows[0].ticker),
     ]))
 
@@ -559,7 +628,7 @@ def _results(recipe: Recipe) -> None:
     right.markdown(ui.figure(
         charts.bars(shares, "Sectors in the top quarter", suffix="%", high=100.0),
         "Where the top quarter of the ranking comes from. One sector "
-        "dominating usually means the recipe is ranking an industry, not "
+        "dominating usually means the screen is ranking an industry, not "
         "companies; ranking within sector removes it.",
     ), unsafe_allow_html=True)
 
@@ -594,10 +663,10 @@ def _results(recipe: Recipe) -> None:
 
     overlap = ui.redundancy(PANEL, result)
     if overlap:
-        write(ui.head("Criteria that overlap", eyebrow="Check the recipe"))
+        write(ui.head("Criteria that overlap", eyebrow="Check the screen"))
         write(ui.note(
             "These pairs rank companies in nearly the same order, so their "
-            "weights add up to more of one idea than the recipe suggests."
+            "weights add up to more of one idea than the screen suggests."
         ))
         write(overlap)
     if result.excluded:
@@ -630,12 +699,90 @@ def _ranking_csv(result) -> str:
 
 
 def view_screen() -> None:
-    write(ui.opening(len(PANEL.companies), len(PANEL.criteria)))
-    write(ui.head("Recipe", eyebrow="What matters to you"))
-    _recipe_builder()
+    write(ui.head("Build a screen", eyebrow="Screen"))
+    _screen_builder()
     recipe = _recipe_from_state()
-    write(ui.head(recipe.name, eyebrow="Ranking"))
+    if not [p for p in recipe.picks if p.weight > 0]:
+        write(ui.empty(
+            "Pick at least one criterion to see a ranking. Type in the box "
+            "above, or press Browse all."
+        ))
+        return
+    write(ui.head(recipe.name, eyebrow="Results"))
     _results(recipe)
+
+
+# ------------------------------------------------------------------- home
+
+def _go(view: str, ticker: str | None = None) -> None:
+    st.session_state["goto"] = (view, ticker)
+    st.rerun()
+
+
+def view_home() -> None:
+    write(ui.opening(len(PANEL.companies), len(PANEL.criteria)))
+    steps = (
+        ("Screen", "Build a screen",
+         "Pick criteria, weight them, and rank every company on exactly that."),
+        ("Portfolio", "Check a portfolio",
+         "Paste your holdings and read them on the screen you built."),
+        ("Library", "Browse the criteria",
+         f"All {len(PANEL.criteria):,}, each with its formula and how many "
+         "companies have a value."),
+    )
+    for column, (view, title, said) in zip(st.columns(3, gap="large"), steps):
+        column.markdown(ui.step(title, said), unsafe_allow_html=True)
+        if column.button(title, key=f"home_{view}", use_container_width=True):
+            _go(view)
+
+    write(ui.head("Your screens", eyebrow="Saved"))
+    kept = saved.listing(SCREENS_DIR)
+    if not kept:
+        write(ui.empty("Nothing saved yet. Build a screen and press Save."))
+    for item in kept:
+        cols = st.columns([3.4, 1.2, 1.6, 0.8, 0.8], vertical_alignment="center")
+        cols[0].markdown(f"<b>{ui.text(item.name)}</b>", unsafe_allow_html=True)
+        cols[1].markdown(
+            f"<span class='as-quiet'>{item.criteria} criteria</span>",
+            unsafe_allow_html=True,
+        )
+        cols[2].markdown(
+            f"<span class='as-quiet'>{ui.text(item.saved_at.replace('T', ' '))}</span>",
+            unsafe_allow_html=True,
+        )
+        if cols[3].button("Open", key=f"saved_open_{item.slug}", use_container_width=True):
+            try:
+                _open_saved(saved.read(SCREENS_DIR, item.slug))
+            except (OSError, ValueError):
+                st.session_state["flash"] = ("error", "Not opened", "That screen could not be read.")
+                st.rerun()
+        if cols[4].button("Delete", key=f"saved_rm_{item.slug}", use_container_width=True):
+            saved.delete(SCREENS_DIR, item.slug)
+            st.rerun()
+
+    write(ui.head(
+        "Examples", eyebrow="Starting points",
+        note="Well-known approaches written out as criteria and weights, to "
+             "open and change. None is a recommendation.",
+    ))
+    for index, preset in enumerate(_presets()):
+        cols = st.columns([1.6, 5.4, 0.8], vertical_alignment="center")
+        cols[0].markdown(f"<b>{ui.text(preset['name'])}</b>", unsafe_allow_html=True)
+        cols[1].markdown(
+            f"<span class='as-quiet'>{ui.text(preset.get('description', ''))}</span>",
+            unsafe_allow_html=True,
+        )
+        if cols[2].button("Open", key=f"preset_open_{index}", use_container_width=True):
+            _load_recipe(Recipe.from_dict(preset))
+            _go("Screen")
+
+    with st.expander("Open a screen from a file"):
+        opened = st.file_uploader("A .screen.json file", type=["json"], key="recipe_file")
+        if opened is not None:
+            token = f"{opened.name}:{opened.size}"
+            if st.session_state.get("recipe_file_seen") != token:
+                st.session_state["recipe_file_seen"] = token
+                _open_saved(opened.getvalue())
 
 
 # ---------------------------------------------------------------- company
@@ -653,6 +800,7 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
         higher = criterion.better != "lower"
         rows.append({
             "label": criterion.label,
+            "family": criterion.family,
             "value": fmt.value(values.get(ticker), criterion.unit),
             "universe": None if skipped else standing(values, ticker, higher),
             "sector": None if skipped else standing(values, ticker, higher, peers),
@@ -691,8 +839,7 @@ def view_company() -> None:
         standing_text, score_text = fmt.MISSING, fmt.MISSING
     market_cap = PANEL.values.get("market_cap", {}).get(ticker)
     write(ui.stats([
-        ("Market capitalisation", fmt.value(market_cap, "usd"),
-         "see Data for how it is measured"),
+        ("Market capitalisation", fmt.value(market_cap, "usd"), ""),
         (f"Rank on {recipe.name}", standing_text, f"score {score_text}"),
         ("Latest period filed", fundamentals.latest_period or fmt.MISSING,
          f"fiscal year ends {fundamentals.latest_fiscal_year or fmt.MISSING}"),
@@ -701,7 +848,7 @@ def view_company() -> None:
     ]))
     if result is not None and placed is None and ticker in result.excluded:
         write(ui.note(
-            f"Not ranked on this recipe: {ui.text(result.excluded[ticker])}."
+            f"Not ranked on this screen: {ui.text(result.excluded[ticker])}."
         ))
     if len(fundamentals.fiscal_year_ends) < 5:
         write(ui.note(
@@ -711,18 +858,43 @@ def view_company() -> None:
             "the truth of it."
         ))
 
+    by_family = {family: _profile_rows(ticker, family) for family in FAMILIES}
+    placed_rows = [
+        r for rows in by_family.values() for r in rows
+        if r["universe"] is not None and not r["neutral"]
+    ]
+    placed_rows.sort(key=lambda r: -r["universe"])
+    strong = [(r["label"], r["universe"]) for r in placed_rows[:5]
+              if r["universe"] >= charts.STRONG]
+    weak = [(r["label"], r["universe"]) for r in reversed(placed_rows[-5:])
+            if r["universe"] <= charts.WEAK]
+    if placed_rows:
+        write(ui.standouts(strong, weak))
+    cols = st.columns([2, 3], vertical_alignment="bottom")
+    order = cols[0].radio(
+        "Order", ["By family", "Strongest first"], key="profile_order",
+        horizontal=True,
+    )
     write(ui.note(
-        "Each mark shows where the company stands among the others, "
-        "<b>further right being better</b>. The short tick is the middle. "
-        "Flows are the trailing twelve months; balances are the latest "
-        "filed."
+        "Each mark is where the company stands among the others, 0 to 100, "
+        "<b>further right being better</b>. Top third is green, bottom third "
+        "red. The short tick is the middle. "
+        f"For the full story on one company, <a href='{RESEARCHER_URL}' "
+        "target='_blank' rel='noopener'>Asset Researcher</a> writes a "
+        "research report from the same filings."
     ))
-    for family in FAMILIES:
-        rows = _profile_rows(ticker, family)
-        if not rows:
-            continue
-        write(ui.family(family))
-        write(ui.profile_table(rows))
+    if order == "Strongest first":
+        rest = [
+            r for rows in by_family.values() for r in rows
+            if r["universe"] is None or r["neutral"]
+        ]
+        write(ui.profile_table(placed_rows + rest))
+    else:
+        for family, rows in by_family.items():
+            if not rows:
+                continue
+            write(ui.family(family))
+            write(ui.profile_table([{**r, "family": ""} for r in rows]))
 
     write(ui.head("The filed record", eyebrow="By fiscal year"))
     concepts = load_concepts()
@@ -776,22 +948,50 @@ def view_company() -> None:
 
 # -------------------------------------------------------------- portfolio
 
+SIZES = ("Weights", "Dollar values", "Share counts")
+
+
 def view_portfolio() -> None:
-    write(ui.head("Your holdings, on your recipe", eyebrow="Portfolio"))
+    write(ui.head("Your holdings, on your screen", eyebrow="Portfolio"))
+    recipe = _recipe_from_state()
+    if not [p for p in recipe.picks if p.weight > 0]:
+        write(ui.empty(
+            "There is no screen to read a portfolio on yet. Build one under "
+            "Screen, or open an example from Home."
+        ))
+        return
     write(ui.note(
-        "Paste tickers, one per line, each optionally followed by a "
-        "weight, a share count or a value. Each holding is scored against "
-        "the whole universe on the recipe set under Screen - its standing "
-        "is in the market, not among your other holdings. Nothing you "
-        "paste is stored."
+        f"Read on <b>{ui.text(recipe.name)}</b>. Each holding is scored "
+        "against the whole market, not against your other holdings. Nothing "
+        "you paste is stored."
     ))
     text = st.text_area(
-        "Holdings", key="holdings", height=170,
+        "Holdings", key="holdings", height=150,
         placeholder="AAPL 12.5\nMSFT 8\nJPM 6\nCOST 4",
+        help="Tickers with a number after each, on one line or many. With "
+             "no numbers, every holding counts equally.",
+    )
+    kind = st.radio(
+        "The number after each ticker is a", SIZES, key="holding_sizes",
+        horizontal=True,
+        help="A share count is multiplied by the latest price to size the "
+             "position. Weights and dollar values are used as they are.",
     )
     if not (text or "").strip():
         return
-    holdings = parse_holdings(text, set(PANEL.tickers()))
+    prices = None
+    if kind == "Share counts":
+        prices = {
+            t: view.scalars.get("price")
+            for t, view in PANEL.views.items() if view.scalars.get("price")
+        }
+    holdings = parse_holdings(text, set(PANEL.tickers()), prices)
+    if holdings.unpriced:
+        write(shell_ui.shell_status(
+            "warning", "No price",
+            "Left out, because a share count cannot be sized without one: "
+            + ", ".join(holdings.unpriced[:20]),
+        ))
     if holdings.rejected:
         write(shell_ui.shell_status(
             "warning", "Not tickers",
@@ -805,7 +1005,6 @@ def view_portfolio() -> None:
         ))
     if not holdings.weights:
         return
-    recipe = _recipe_from_state()
     try:
         reading = read_portfolio(PANEL, recipe, holdings)
     except RecipeError as problem:
@@ -816,20 +1015,31 @@ def view_portfolio() -> None:
         ("Holdings", f"{len(holdings.weights):,}", f"{ranked:,} ranked"),
         ("Portfolio score", fmt.score(reading.score, recipe.method),
          "position-weighted" if recipe.method == "percentile" else "weighted z"),
-        ("Recipe", recipe.name, f"{len([p for p in recipe.picks if p.weight > 0])} criteria"),
+        ("Screen", recipe.name, f"{len([p for p in recipe.picks if p.weight > 0])} criteria"),
     ]))
     write(ui.holdings_table(PANEL, reading))
+    ordered = sorted(holdings.weights, key=lambda t: -holdings.weights[t])
+    cols = st.columns([2, 1, 3], vertical_alignment="bottom")
+    opened = cols[0].selectbox(
+        "Look into a holding", ordered, key="holding_open",
+        format_func=lambda t: f"{t} \u2014 {ui.display_name(PANEL.company(t).name)}",
+    )
+    if cols[1].button("Open", use_container_width=True, key="holding_go"):
+        _go("Company", opened)
     if reading.exposures and recipe.method == "percentile":
         rows = [
             (PANEL.criteria[cid].label, value)
             for cid, value in reading.exposures.items()
         ]
+        write(ui.head("Where the portfolio is strong and weak",
+                      eyebrow="By criterion"))
         write(ui.figure(
             charts.bars(rows, "Where the portfolio stands on each criterion",
-                        reference=50.0, high=100.0),
-            "The position-weighted standing of the holdings on each "
-            "criterion in the recipe, 0 to 100 with better to the right. "
-            "The line at 50 is the middle of the universe.",
+                        reference=50.0, high=100.0, width=900, toned=True),
+            "The holdings' position-weighted standing on each criterion in "
+            "the screen, 0 to 100 with better to the right. The line at 50 "
+            "is the middle of the market: green is above it, red below.",
+            wide=True,
         ))
 
 
@@ -881,17 +1091,108 @@ def view_library() -> None:
 
 # ---------------------------------------------------------- your criteria
 
+@st.cache_resource(show_spinner=False)
+def _model():
+    """The model that drafts formulas. Built on first use, so the rest
+    of the screen needs no key."""
+    from asset_researcher.config import get_settings
+    from asset_researcher.llm.claude import ClaudeProvider
+
+    return ClaudeProvider(get_settings())
+
+
+def _draft_from_words(idea: str) -> None:
+    """Draft a formula from a description and put it in the form below.
+
+    Runs before the formula form is drawn, which is the only moment its
+    fields can be filled.
+    """
+    import anthropic
+
+    from asset_researcher.llm.errors import StructuredOutputError
+
+    used = st.session_state.get("idea_count", 0)
+    if used >= MAX_PER_SESSION:
+        st.session_state["idea_note"] = (
+            "warning", "Limit reached",
+            f"A session drafts at most {MAX_PER_SESSION} formulas. The "
+            "formula box below still works.",
+        )
+        return
+    concepts = load_concepts()
+    derived = [n for n in sorted(LIBRARY.derived) if not n.startswith("m_")]
+    examples = [
+        (c.label, c.formula, c.unit)
+        for c in list(LIBRARY.criteria)[::9][:14]
+    ]
+    try:
+        with st.spinner("Drafting a formula..."):
+            drafted = draft(
+                _model(), idea, PANEL.known_names(),
+                system_prompt(
+                    sorted(concepts), derived, sorted(SCALARS),
+                    list(FUNCTION_HELP), examples,
+                ),
+            )
+    except DescribeError as problem:
+        st.session_state["idea_note"] = ("warning", "Not drafted", str(problem))
+        return
+    except RuntimeError:
+        st.session_state["idea_note"] = (
+            "warning", "Not set up",
+            "Drafting from a description needs ANTHROPIC_API_KEY. The "
+            "formula box below works without it.",
+        )
+        return
+    except anthropic.AuthenticationError:
+        st.session_state["idea_note"] = (
+            "error", "Not drafted",
+            "The model refused the ANTHROPIC_API_KEY this app is running "
+            "with. The formula box below works without it.",
+        )
+        return
+    except (StructuredOutputError, anthropic.AnthropicError):
+        st.session_state["idea_note"] = (
+            "error", "Not drafted",
+            "The model could not be reached. Try again, or write the "
+            "formula below.",
+        )
+        return
+    st.session_state["idea_count"] = used + 1
+    st.session_state["formula_name"] = drafted.name.strip()[:80]
+    st.session_state["formula_text"] = drafted.formula
+    st.session_state["formula_unit"] = drafted.unit
+    st.session_state["formula_better"] = drafted.better
+    st.session_state["idea_note"] = (
+        "success", "Drafted",
+        f"{drafted.explanation.strip()[:400]} It is in the form below: "
+        "check it, change it if you like, and press Add criterion.",
+    )
+
+
 def view_custom() -> None:
     write(ui.head("Criteria of your own", eyebrow="Build"))
     write(ui.note(
-        "Two ways to add what the library does not have. Write a formula "
-        "over anything already here, or upload a column of your own data. "
-        "Both become criteria you can weight like any other. They belong "
-        "to this session and nobody else sees them."
+        "Three ways to add what the library does not have: describe it, "
+        "write the formula, or upload a column of your own data. Each "
+        "becomes a criterion you can weight like any other."
     ))
     left, right = st.columns([1.15, 1], gap="large")
     with left:
-        write(ui.family("Write a formula"))
+        write(ui.family("Describe it"))
+        with st.form("describe_form", border=False):
+            idea = st.text_area(
+                "What should it measure?", height=80, key="idea_text",
+                placeholder="How much of its profit a company turns into "
+                            "cash, after what it spends buying back shares",
+            )
+            asked = st.form_submit_button("Draft a formula")
+        if asked:
+            _draft_from_words(idea)
+        idea_note = st.session_state.pop("idea_note", None)
+        if idea_note:
+            write(shell_ui.shell_status(*idea_note))
+        write(ui.family("Or write the formula"))
         with st.form("formula_form", border=False):
             label = st.text_input("Name", key="formula_name",
                                   placeholder="Cash margin after buybacks")
@@ -1057,134 +1358,75 @@ def view_custom() -> None:
 # ------------------------------------------------------------------- data
 
 def view_data() -> None:
-    write(ui.head("What the screen is built on", eyebrow="Data"))
+    write(ui.head("Where the numbers come from", eyebrow="Data"))
     companies = PANEL.companies
-    thin = sum(
-        1 for c in companies
-        if len(PANEL.views[c.ticker].fundamentals.fiscal_year_ends) < 5
-    )
-    foreign = [c.ticker for c in companies if c.foreign_currency]
-    priced = sum(
-        1 for v in PANEL.values.get("market_cap", {}).values() if v is not None
-    )
-    write(ui.stats([
-        ("Companies", f"{len(companies):,}", "one row per SEC registrant"),
-        ("Filed facts", META.get("facts", fmt.MISSING), "kept with their filing dates"),
-        ("Criteria", f"{len(PANEL.criteria):,}", f"{len(PANEL.own_ids())} of your own"),
-        ("Priced", f"{priced:,}", "have a market capitalisation"),
-    ]))
     loaded = PANEL.loaded
-    write(ui.data_table([
-        ("SEC filings", f"Built {META.get('facts_built') or 'never'}",
-         "Every fundamental criterion. Read from each company's XBRL "
-         "submissions; no figure is estimated or supplied by a model."),
-        ("SEC filing index", f"Built {META.get('facts_built') or 'never'}",
-         "Late-filing notices, non-reliance notices, auditor and officer "
-         "changes. Blank where the index does not reach back far enough "
-         "to say."),
-        ("Quotes", f"Built {META.get('quotes_built') or 'never'}"
-         if loaded.get("quotes") else "Not loaded",
-         "Market capitalisation and every valuation multiple. A closing "
-         "price, not a live one."),
-        ("Market value check", META.get("market_cap_check") or "Not run",
-         "Each company's market value is price times its filed share count, "
-         "compared with the quote provider's own figure. Where they differ "
-         "by more than 15% - share classes the filed count does not "
-         "cover - the provider's is used."),
-        ("Price history", f"Built {META.get('prices_built')}"
-         if loaded.get("prices") else "Not loaded",
-         "Momentum, returns, volatility, beta and drawdown. Needs a "
-         "MASSIVE_API_KEY; those criteria are blank until it is built."),
-        ("Short interest", f"Settled {META.get('short_interest_built')}"
-         if loaded.get("short_interest") else "Not loaded",
-         "Short interest, days to cover and its change. Published by "
-         "FINRA twice a month."),
-        ("Insider transactions", "Loaded" if loaded.get("insiders") else "Not loaded",
-         "Open-market purchases and sales from Form 4. Built separately; "
-         "those criteria are blank until it is."),
+    write(ui.stats([
+        ("Companies", f"{len(companies):,}", "large US listings"),
+        ("Criteria", f"{len(PANEL.criteria):,}", f"{len(PANEL.own_ids())} of your own"),
+        ("Filed figures", META.get("facts", fmt.MISSING), "from SEC filings"),
+        ("Last built", META.get("facts_built") or "never", ""),
     ]))
+    write(ui.data_table([
+        ("Fundamentals", "SEC filings",
+         "Read from each company's own filings by fixed rules. Flows are "
+         "the trailing twelve months; balances are the latest filed. A "
+         "figure that is not filed is blank, never estimated."),
+        ("Prices and market value",
+         f"Finnhub, {META.get('quotes_built')}" if loaded.get("quotes") else "Not loaded",
+         "A closing price, not a live one."),
+        ("Returns, volatility, beta",
+         f"Massive, {META.get('prices_built')}" if loaded.get("prices") else "Not loaded",
+         "Two years of daily prices."),
+        ("Short interest",
+         f"FINRA, {META.get('short_interest_built')}"
+         if loaded.get("short_interest") else "Not loaded",
+         "Published twice a month."),
+        ("Insider buying and selling",
+         "SEC Form 4" if loaded.get("insiders") else "Not loaded",
+         "Open-market trades by officers and directors over twelve months."),
+    ], headers=("What", "Source", "Notes")))
+
     findings = [f for f in META.get("audit") or [] if f.compared]
     if findings:
         compared = sum(f.compared for f in findings)
         agreed = sum(f.agree for f in findings)
         by_id = PANEL.criteria
-        write(ui.family("Checked against a second provider"))
+        with st.expander(
+            f"Checked against a second provider: {agreed:,} of {compared:,} figures agree"
+        ):
+            write(ui.data_table([
+                (
+                    by_id[f.comparison.criterion].label
+                    if f.comparison.criterion in by_id else f.comparison.criterion,
+                    f"{f.agree} of {f.compared} agree",
+                    f.comparison.note or "",
+                )
+                for f in findings
+            ], headers=("Criterion", "Agreement", "Where the definitions differ")))
+    with st.expander("Known limits"):
+        thin = sum(
+            1 for c in companies
+            if len(PANEL.views[c.ticker].fundamentals.fiscal_year_ends) < 5
+        )
         write(ui.note(
-            f"<b>{agreed:,} of {compared:,} figures agree.</b> "
-            f"{len(findings)} criteria that the quote provider also "
-            "publishes, compared company by company on "
-            f"{ui.text(META.get('audit_built') or 'the last build')}. The "
-            "provider is not the truth - its definitions differ in small "
-            "ways and it is sometimes wrong - but a figure two sources reach "
-            "independently is unlikely to be wrong the same way. The "
-            "companies that part are listed by the build, and every one at "
-            "the top of a list was read by hand."
+            "Sectors are grouped from each company's SEC industry code, not "
+            "GICS. "
+            f"{thin} companies have fewer than five fiscal years on file, so "
+            "their multi-year criteria are blank. Gross margin is not shown "
+            "for utilities and oil producers, and is too high for CVS, Yum "
+            "Brands and Waters. Banks and REITs are ranked only on the "
+            "criteria that describe every company."
         ))
-        write(ui.data_table([
-            (
-                by_id[f.comparison.criterion].label
-                if f.comparison.criterion in by_id else f.comparison.criterion,
-                f"{f.agree} of {f.compared} agree"
-                + (f" · rank {f.rank_correlation:.2f}"
-                   if f.rank_correlation is not None else ""),
-                f.comparison.note or "Same definition on both sides.",
-            )
-            for f in findings
-        ], headers=("Criterion", "Agreement", "How the two definitions differ")))
-    write(ui.family("What to know before trusting a ranking"))
-    write(ui.note(
-        "<b>Figures are as filed, mapped by fixed rules.</b> Each line item "
-        "is read from a priority list of US-GAAP tags, chosen per period. "
-        "A filer that tags something unusually may show a blank rather "
-        "than a number; it will not show a guess."
-    ))
-    write(ui.note(
-        "<b>Flows are the trailing twelve months.</b> The last fiscal year "
-        "plus the current year to date, less the same period a year "
-        "earlier - all three as filed. Where a piece is missing the last "
-        "fiscal year is used instead."
-    ))
-    write(ui.note(
-        "<b>Where the SEC's fact feed is behind, the filing is read "
-        "directly.</b> The feed sometimes lacks a company's latest "
-        "quarters for months after they are filed. The build reads those "
-        "filings' own XBRL and stores the consolidated figures exactly as "
-        "the feed's would have been."
-    ))
-    write(ui.note(
-        "<b>Three gross margins are known to be too high.</b> CVS, Yum "
-        "Brands and Waters tag part of their cost of revenue under lines "
-        "the screen does not read as cost. Gross margin is not reported at "
-        "all for utilities and oil producers, whose cost-of-goods tag is "
-        "fuel or purchased product."
-    ))
-    write(ui.note(
-        "<b>Sectors are ours, not GICS.</b> Each company is grouped by the "
-        "industry code on its own SEC record, with a short list of named "
-        "exceptions. The table is in the repository."
-    ))
-    write(ui.note(
-        f"<b>Short histories are real.</b> {thin} companies have fewer than "
-        "five fiscal years on file - recent listings and spin-offs - and "
-        "their multi-year criteria are blank."
-        + (f" {len(foreign)} report{'s' if len(foreign) == 1 else ''} in a "
-           "currency other than dollars; monetary figures there are "
-           "withheld rather than mixed: "
-           + ui.text(", ".join(foreign[:10])) + "." if foreign else "")
-    ))
-    write(ui.note(
-        "<b>The store is point-in-time.</b> Every fact is kept with the "
-        "date it was filed, so the screen can be rebuilt as it would have "
-        "looked on any past date without reading a later restatement. "
-        "Today's ranking uses the latest filed value for each period."
-    ))
 
 
 flash = st.session_state.pop("flash", None)
 if flash:
     write(shell_ui.shell_status(*flash))
 
-if VIEW == "Screen":
+if VIEW == "Home":
+    view_home()
+elif VIEW == "Screen":
     view_screen()
 elif VIEW == "Company":
     view_company()
@@ -1198,10 +1440,7 @@ else:
     view_data()
 
 write(ui.closing([
-    "Fundamentals are read from each company's own SEC filings and kept "
-    "with their filing dates. Prices and short interest come from the "
-    "sources named under Data.",
-    "A screening tool, not investment advice. A ranking is the arithmetic "
-    "of the criteria and weights you chose; whether those are the right "
-    "ones is the judgement it leaves to you.",
+    "Fundamentals come from each company's own SEC filings. Prices, short "
+    "interest and insider trades come from the sources listed under Data.",
+    "A screening tool, not investment advice.",
 ]))
