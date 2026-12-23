@@ -206,3 +206,27 @@ def test_the_browser_refuses_what_the_python_refuses(tmp_path):
         with pytest.raises(RecipeError) as said:
             score(panel, recipe)
         assert got.get("error") == str(said.value)
+
+
+def test_the_workspace_page_loads_every_script_it_ships():
+    """A script the page does not load is a view that never draws, and
+    one it loads that is not there is a blank screen."""
+    import re
+
+    page = (workspace.FOLDER / "index.html").read_text()
+    loaded = re.findall(r'<script src="([^"]+)"', page)
+    assert loaded == ["score.js", "analysis.js", "analysis-view.js", "workspace.js"]
+    for name in loaded + ["workspace.css"]:
+        assert (workspace.FOLDER / name).is_file(), name
+    for wanted in ('id="tab-an"', 'id="an"', 'id="tease"', 'id="tip"'):
+        assert wanted in page, wanted
+
+
+def test_the_table_that_opens_rows_is_given_the_apps_own_stylesheet(monkeypatch):
+    from asset_screener.ui import rows, theme
+
+    assert (rows.FOLDER / "index.html").is_file()
+    page = (rows.FOLDER / "index.html").read_text()
+    assert "data-open" in page and "setComponentValue" in page
+    sheet = theme.sheet()
+    assert "<style" not in sheet and "--accent" in sheet and "table.as-table" in sheet

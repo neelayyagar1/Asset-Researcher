@@ -227,7 +227,12 @@ def test_a_standing_is_printed_as_a_number_beside_its_mark():
            "sector": 20.0, "neutral": False, "not_applicable": False}
     html = ui.profile_table([row])
     assert '<span class="as-at good">91</span>' in html
-    assert '<span class="as-at bad">20</span>' in html
+    # The sector reading is a bar out from the middle, never a colour:
+    # twenty of a hundred is thirty short of the middle, to the left.
+    assert '<i style="left:20.0%;width:30.0%"></i></span><span class="as-at">20</span>' in html
+    assert "behind the middle" in html and "as-vs good" not in html
+    ahead = ui.profile_table([{**row, "sector": 80.0}])
+    assert '<i style="left:50.0%;width:30.0%"></i>' in ahead and "ahead of the middle" in ahead
     neutral = ui.profile_table([{**row, "neutral": True}])
     assert "as-at good" not in neutral and '<span class="as-at ">91</span>' in neutral
 

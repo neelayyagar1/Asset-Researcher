@@ -18,7 +18,7 @@
   var D = null, ctx = null, version = null, token = null, seq = 0, floor = 0;
   var S = null, base = null, baseline = {}, res = null, sel = null, tab = "rank";
   var trs = {}, SECTORS = [], screens = [], custom = [], lastFlash = null, syncTimer = null;
-  var segs = {};
+  var segs = {}, an = null;
 
   // ------------------------------------------------------------- host
   function post(type, extra) {
@@ -259,6 +259,11 @@
     $("#sum").innerHTML = res.error ? "" : "<b>" + group(rows.length) + "</b> of <b>" + group(res.compared) + "</b> companies ranked on <b>" + n + (n === 1 ? " criterion" : " criteria") +
       "</b>, each compared with <b>" + (S.within_sector ? "its own sector" : "everyone") + "</b> and combined by <b>" +
       (S.combine === "average" ? "weighted average" : S.combine === "geometric" ? "geometric mean" : "weakest criterion") + "</b>.";
+    an = Analysis.build(ctx, S, res);
+    var line = AnalysisView.tease(an);
+    $("#tease").hidden = !line || tab === "an"; $("#tease").textContent = line;
+    $("#tab-an").disabled = !an;
+    if (!an && tab === "an") tab = "rank";
     $("#tab-rank span").textContent = res.error ? "" : group(rows.length);
     $("#tab-out span").textContent = res.error ? "" : group(out);
     drawTab(instant, dirty);
@@ -267,8 +272,10 @@
   function drawTab(instant, dirty) {
     var rows = res.rows || [];
     $("#tab-rank").setAttribute("aria-selected", tab === "rank"); $("#tab-out").setAttribute("aria-selected", tab === "out");
+    $("#tab-an").setAttribute("aria-selected", tab === "an"); $("#tease").hidden = tab === "an" || !an;
     var blank = $("#blank");
-    if (res.error || (tab === "rank" && !rows.length)) {
+    $("#an").hidden = tab !== "an" || !an;
+    if (res.error || (tab !== "out" && !rows.length)) {
       $("#rank").hidden = true; $("#out").hidden = true; blank.hidden = false; $("#key").hidden = true;
       var none = !S.picks.length;
       blank.innerHTML = "<h3>" + (none ? "Start with one criterion" : res.error ? "Not ranked yet" : "Nothing to rank") + "</h3><p>" +
@@ -277,6 +284,7 @@
       return;
     }
     blank.hidden = true; $("#rank").hidden = tab !== "rank"; $("#out").hidden = tab !== "out"; $("#key").hidden = tab !== "rank";
+    if (tab === "an") { drawAnalysis(); return; }
     if (tab === "out") {
       $("#obody").innerHTML = res.excluded.map(function (e) { var c = D.companies[e[0]];
         return '<tr><td class="co"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + '</span></td><td class="sec">' + esc(c.s) + "</td><td>" + esc(e[1]) + "</td></tr>"; }).join("") ||
@@ -330,7 +338,12 @@
     sel = t; for (var k in trs) trs[k].className = k === t ? "sel" : "";
     $("#main").classList.toggle("open", !!t); $("#panel").classList.toggle("open", !!t);
     if (t) { drawPanel(); if (scroll && trs[t]) trs[t].scrollIntoView({ block: "nearest" }); }
+    if (tab === "an") drawAnalysis();
   }
+  function drawAnalysis() {
+    AnalysisView.draw($("#an"), an, { D: D, S: S, res: res, sel: sel, pos: pos, scoreText: scoreText });
+  }
+  function show(name) { tab = name; if (name === "out") select(null); drawTab(true, !same(S, base)); $("#scroll").scrollTop = 0; }
   function highlight(id) {
     [].forEach.call(document.querySelectorAll(".hl,.hlc"), function (e) { e.classList.remove("hl", "hlc"); });
     if (!id) return;
@@ -436,8 +449,39 @@
   });
   document.addEventListener("click", function () { $("#screen-menu").classList.remove("open"); $("#screens").setAttribute("aria-expanded", "false"); });
 
-  $("#tab-rank").addEventListener("click", function () { tab = "rank"; drawTab(true, !same(S, base)); });
-  $("#tab-out").addEventListener("click", function () { tab = "out"; select(null); drawTab(true, false); });
+  $("#tab-rank").addEventListener("click", function () { show("rank"); });
+  $("#tab-out").addEventListener("click", function () { show("out"); });
+  $("#tab-an").addEventListener("click", function () { show("an"); });
+  $("#tease").addEventListener("click", function () { show("an"); });
+
+  // the analysis: its figures lead to their sections, its companies open
+  $("#an").addEventListener("click", function (e) {
+    var go = e.target.closest("[data-go]"), who = e.target.closest("[data-t]"), to = e.target.closest("[data-tab]");
+    if (go) {
+      var sec = document.getElementById(go.dataset.go); if (!sec) return;
+      sec.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      sec.classList.remove("flash"); void sec.offsetWidth; sec.classList.add("flash");
+    } else if (who) select(who.dataset.t === sel ? null : who.dataset.t);
+    else if (to) show(to.dataset.tab);
+  });
+  $("#an").addEventListener("change", function (e) {
+    if (e.target.id === "an-x") AnalysisView.axes(e.target.value, null);
+    else if (e.target.id === "an-y") AnalysisView.axes(null, e.target.value);
+    else return;
+    drawAnalysis();
+  });
+  $("#an").addEventListener("mouseover", function (e) {
+    var dot = e.target.closest && e.target.closest("circle[data-t]"), tip = $("#tip");
+    if (!dot) { tip.hidden = true; return; }
+    var r = res.rows.filter(function (x) { return x.t === dot.dataset.t; })[0]; if (!r) return;
+    var c = D.companies[r.i], box = dot.getBoundingClientRect();
+    tip.innerHTML = "<b>" + esc(c.t) + " \u00b7 " + esc(c.n) + "</b><span>Ranked " + r.rank + " of " + res.rows.length + ", score " + scoreText(r.score) + "</span>";
+    tip.hidden = false;
+    var wide = tip.offsetWidth, left = Math.min(window.innerWidth - wide - 8, Math.max(8, box.left + box.width / 2 - wide / 2));
+    tip.style.left = left + "px"; tip.style.top = Math.max(8, box.top - tip.offsetHeight - 8) + "px";
+  });
+  $("#an").addEventListener("mouseleave", function () { $("#tip").hidden = true; });
+  if (window.ResizeObserver) new ResizeObserver(function () { if (tab === "an" && an) drawAnalysis(); }).observe($("#scroll"));
   $("#tbody").addEventListener("click", function (e) { var tr = e.target.closest("tr"); if (tr) select(tr.dataset.t === sel ? null : tr.dataset.t); });
   $("#panel").addEventListener("click", function (e) {
     if (e.target.closest(".x")) select(null);

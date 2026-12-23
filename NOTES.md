@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1271 tests, no network, about two minutes. Every fix below was
+1289 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -895,19 +895,30 @@ Three places in the top bar, a company search, and a Data link.
 
 - **Screens.** Where it opens. The examples, your saved screens, and
   New screen.
-- **A screen** (opened from Screens, not a tab). One page. Left: who is
-  compared (everyone or own sector), the criteria with a weight slider
-  and direction each, and how they combine. Right: the ranking. It
-  re-ranks as you drag, and rows slide to their new place with the
-  number of places moved. Cells are tinted green or red by standing.
-  Click a row for what drives its score; from there, the full company
-  page. Under the ranking: score spread, sectors in the top quarter,
-  two criteria against each other, and criteria that overlap.
+- **A screen** (opened from Screens, not a tab). One page that fills
+  the window. Left: who is compared (everyone or own sector), the
+  criteria with a weight slider and direction each, and how they
+  combine. Right, three tabs: Ranked, Analysis, Not ranked. The ranking
+  re-ranks as you drag, and rows slide to their new place. Cells are
+  tinted green or red by standing. Click a row for what drives its
+  score; from there, the full company page.
+- **Analysis** (a tab of the screen). A black band of four figures,
+  then eight sections. Each asks one question and answers it in its
+  heading, written from the numbers: how far apart the scores are,
+  what moves the ranking, sector mix of the top quarter, what the top
+  quarter looks like, two criteria against each other, criteria that
+  repeat, what your weights changed, who is left out. It redraws as
+  you drag a weight. One finding from it sits under the screen's
+  summary as a link.
 - **A company** (opened from a ranking, the search, or a holding). Its
   rank on the open screen, eight group scores, five strongest and five
-  weakest, then every criterion and the filed financials.
-- **Portfolio.** Paste holdings, or try the sample. Ranked on the open
-  screen.
+  weakest, then every criterion and the filed financials. Each
+  criterion shows a coloured mark for its standing among all companies
+  and a plain bar for how far it sits above or below the middle of its
+  sector. "Compare with" sets up to three companies beside it.
+- **Portfolio.** Laid out like a screen: on the left, the screen to
+  read the holdings on and the holdings themselves; on the right, the
+  result. Click a holding to open the company.
 - **Criteria.** The library, with formulas and coverage. New criterion
   is a button here: describe it, write a formula, or upload a column.
 - **Data.** Sources and dates. The audit and the limits are folded.
@@ -947,6 +958,35 @@ if any rank, score or exclusion differs. I also ran both on the real
 
 It is a desktop tool. On a phone it stacks and works, but nobody
 should judge it there.
+
+## The second design pass (23 December 2026)
+
+What you asked for after the first review, and what changed.
+
+- **Analysis was plopped under the table.** It is now a tab of the
+  screen. The figures are worked out in `analysis.js`; the drawing is
+  in `analysis-view.js`. A test recomputes every figure in Python.
+- **"What moves the ranking"** is new and the most useful part. It
+  shows the weight you set against the share of the score spread each
+  criterion accounts for. On Quality compounder, five-year ROIC is
+  weighted 25% and carries 44%.
+- **Both standing columns were coloured.** The sector column is now a
+  bar out from the middle, never coloured, so above and below the
+  sector reads at a glance.
+- **Compare with other companies** is on the company page. "Nearest in
+  its sector" picks the three closest by market value.
+- **Portfolio** picks its own screen, defaulting to the one open, and a
+  holding opens by clicking its row. The dropdown under the table is
+  gone.
+- **Screen files.** The Screens page now says what a `.screen.json`
+  holds, shows a five-line example, and has an example to download.
+  The Criteria page prints each criterion's short name, which is what
+  a file or a formula calls it.
+- **Empty space and resizing.** The example cards wrap to the window.
+  The screen and the portfolio fill the window. Every other page keeps
+  its last line at the foot. That last line had never shown: the rule
+  that hides the host's footer was hiding ours too.
+- Checked at 375, 1068 and 1512 pixels wide. Nothing scrolls sideways.
 
 ## What the overnight checks found (23 December 2026)
 
@@ -1349,7 +1389,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 398 tests on the screen, no network, in the main suite. The
+- 416 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

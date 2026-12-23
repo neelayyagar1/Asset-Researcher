@@ -10,6 +10,7 @@ Run with:  streamlit run screener_app.py
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -35,8 +36,8 @@ from asset_screener.uploads import MAX_BYTES as MAX_UPLOAD_BYTES
 from asset_screener.uploads import read_columns, slug
 from asset_screener.ui import charts, fmt
 from asset_screener.ui import components as ui
-from asset_screener.ui import theme
-from asset_screener.ui import workspace
+from asset_screener.ui import rows as row_table
+from asset_screener.ui import theme, workspace
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("SCREENER_DB") or ROOT / "data" / "screener" / "screener.db")
@@ -183,6 +184,7 @@ LIBRARY = load_library()
 _KEPT = (
     "picks", "recipe_name", "recipe_description", "filters", "within", "sectors", "method", "combine",
     "min_coverage", "holdings", "holding_sizes", "stock", "profile_order",
+    "compare", "compare_for", "came_from", "portfolio_ref",
 )
 for _key in list(st.session_state):
     if _key in _KEPT or str(_key).startswith(("w::", "d::")):
@@ -357,6 +359,10 @@ DATA_DAY = fmt.day(str(META.get("facts_built") or "")[:10]) or fmt.day(PANEL.as_
 
 VIEW = st.session_state["view"]
 st.session_state["nav"] = NAV_OF.get(VIEW)
+# Where the reader was before they opened a company, so its page can
+# send them back there and not to wherever is first in the bar.
+if VIEW != "Company":
+    st.session_state["came_from"] = VIEW
 with st.container(key="topbar"):
     bar = st.columns([1.3, 3.4, 2.6, 1.5, 0.6], vertical_alignment="center")
     bar[0].markdown(ui.brand(), unsafe_allow_html=True)
@@ -467,6 +473,15 @@ def _short(name: str, most: int = 26) -> str:
     return name if len(name) <= most else name[: most - 1].rstrip() + "\u2026"
 
 
+SCREEN_FILE_SAMPLE = """{
+  "name": "My screen",
+  "picks": [
+    {"criterion": "roic_5y", "weight": 60},
+    {"criterion": "fcf_yield", "weight": 40}
+  ]
+}"""
+
+
 def view_screens() -> None:
     current = _recipe_from_state()
     cols = st.columns([4, 1.6, 1] if _has_screen(current) else [5, 1],
@@ -489,10 +504,9 @@ def view_screens() -> None:
                   note="Well-known approaches, written out as criteria and "
                        "weights. Open one and change it."))
     presets = _presets()
-    for start in range(0, len(presets), 4):
-        for column, index in zip(st.columns(4, gap="medium"),
-                                 range(start, min(start + 4, len(presets)))):
-            preset = presets[index]
+    # One row that wraps: as many across as the window has room for.
+    with st.container(key="presets"):
+        for column, (index, preset) in zip(st.columns(len(presets)), enumerate(presets)):
             column.markdown(ui.card(
                 preset["name"], preset.get("description", ""),
                 _count(len(preset.get("picks") or []), "criterion", "criteria"),
@@ -540,6 +554,29 @@ def view_screens() -> None:
             st.rerun()
 
     with st.expander("Open a screen from a file"):
+        write(ui.note(
+            "A screen file is a small text file ending in "
+            "<code>.screen.json</code>. The quickest way to get one is to "
+            "open a screen and choose <b>Download this screen as a file</b> "
+            "from the menu beside its name. To write one by hand, name the "
+            "criteria and say how much each counts:"
+        ))
+        write(ui.sample(SCREEN_FILE_SAMPLE))
+        write(ui.note(
+            "Weights are relative, so 60 and 40 is the same as 3 and 2. Each "
+            "criterion goes by the short name printed under it on the "
+            "Criteria page. Optional lines: <code>within_sector</code> (true "
+            "to compare each company with its own sector), "
+            "<code>sectors</code>, <code>filters</code>, <code>combine</code> "
+            "(average, geometric or weakest) and <code>method</code> "
+            "(percentile or zscore)."
+        ))
+        st.download_button(
+            "Download an example file",
+            json.dumps(Recipe.from_dict(presets[0]).to_dict(), indent=2),
+            file_name=f"{saved.slug_for(presets[0]['name'])}.screen.json",
+            mime="application/json", key="screen_example",
+        )
         opened = st.file_uploader("A .screen.json file", type=["json"],
                                   key="recipe_file", label_visibility="collapsed")
         if opened is None:
@@ -662,79 +699,6 @@ def view_screen() -> None:
     )
     if _take_from_workspace(returned):
         st.rerun()
-    recipe = _recipe_from_state()
-    if _has_screen(recipe):
-        with st.container(key="analysis"):
-            _analysis(recipe)
-
-
-def _analysis(recipe: Recipe) -> None:
-    """What the ranking is made of: its spread, where it comes from, and
-    criteria that say the same thing twice."""
-    result, _ = _scored(recipe)
-    if result is None or not result.rows:
-        return
-    write(ui.peek("Analysis", "How this screen behaves across the companies "
-                              "it ranks."))
-    scores = [row.score for row in result.rows]
-    left, right = st.columns(2, gap="large")
-    if recipe.method == "percentile":
-        left.markdown(ui.figure(
-            charts.histogram(scores, title="How the scores are spread"),
-            "A screen that separates companies well is spread out. One "
-            "bunched in the middle is being pulled both ways by its criteria.",
-            title="How the scores are spread",
-        ), unsafe_allow_html=True)
-    quartile = result.rows[: max(1, len(result.rows) // 4)]
-    by_sector: dict[str, int] = {}
-    for row in quartile:
-        sector = PANEL.company(row.ticker).sector
-        by_sector[sector] = by_sector.get(sector, 0) + 1
-    shares = sorted(
-        ((s, 100.0 * n / len(quartile)) for s, n in by_sector.items()),
-        key=lambda kv: -kv[1],
-    )
-    right.markdown(ui.figure(
-        charts.bars(shares, "Sectors in the top quarter", suffix="%", high=100.0),
-        "One sector dominating usually means the screen is ranking an "
-        "industry, not companies. Comparing within sector removes it.",
-        title="Sectors in the top quarter",
-    ), unsafe_allow_html=True)
-
-    picks = [p.criterion for p in recipe.picks if p.weight > 0]
-    if len(picks) >= 2 and recipe.method == "percentile":
-        write(ui.family("Two criteria against each other"))
-        cols = st.columns([1, 1, 2])
-        if st.session_state.get("plot_x") not in picks:
-            st.session_state["plot_x"] = picks[0]
-        if st.session_state.get("plot_y") not in picks:
-            st.session_state["plot_y"] = picks[1]
-
-        def label(cid: str) -> str:
-            return PANEL.criteria[cid].label
-
-        across = cols[0].selectbox("Across", picks, key="plot_x", format_func=label)
-        up = cols[1].selectbox("Up", picks, key="plot_y", format_func=label)
-        points = [
-            (row.ticker, row.parts[across], row.parts[up])
-            for row in result.rows
-            if row.parts.get(across) is not None and row.parts.get(up) is not None
-        ]
-        leaders = {row.ticker for row in result.rows[:5]}
-        write(ui.figure(
-            charts.scatter(points, label(across), label(up), leaders),
-            "Each company's standing on the two, better to the right and "
-            "to the top. The five highest-ranked are named.",
-            wide=True,
-        ))
-    overlap = ui.redundancy(PANEL, result)
-    if overlap:
-        write(ui.family("Criteria that overlap"))
-        write(ui.note(
-            "These pairs rank companies in nearly the same order, so their "
-            "weights add up to more of one idea than the screen suggests."
-        ))
-        write(overlap)
 
 
 # ---------------------------------------------------------------- company
@@ -761,6 +725,55 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
             "not_applicable": skipped,
         })
     return rows
+
+
+MAX_COMPARED = 3
+_PROFILE_KEY = (
+    "The mark is where the company stands among all companies, 0 to 100, "
+    "further right being better: green is the top third, red the bottom "
+    "third. The bar beside it shows how far the company sits ahead of or "
+    "behind the middle of its own sector."
+)
+
+
+def _compare_rows(tickers: list[str], family: str) -> list[dict]:
+    """One row per criterion in a family, one cell per company."""
+    rows = []
+    for cid in _criterion_options():
+        criterion = PANEL.criteria[cid]
+        if criterion.family != family:
+            continue
+        values = PANEL.values[cid]
+        skipped = PANEL.not_applicable.get(cid, set())
+        higher = criterion.better != "lower"
+        cells = [
+            {
+                "value": fmt.value(values.get(t), criterion.unit),
+                "standing": None if t in skipped else standing(values, t, higher),
+                "not_applicable": t in skipped,
+            }
+            for t in tickers
+        ]
+        if all(c["not_applicable"] or c["standing"] is None for c in cells):
+            continue
+        rows.append({"label": criterion.label, "cells": cells,
+                     "neutral": criterion.better == "neutral"})
+    return rows
+
+
+def _nearest_peers(ticker: str) -> None:
+    """The three companies in the same sector closest in market value."""
+    caps = PANEL.values.get("market_cap", {})
+    mine = caps.get(ticker)
+    sector = PANEL.company(ticker).sector
+    others = [
+        c.ticker for c in PANEL.companies
+        if c.sector == sector and c.ticker != ticker and caps.get(c.ticker)
+    ]
+    if mine:
+        others.sort(key=lambda t: abs(math.log(caps[t] / mine)))
+    st.session_state["compare"] = others[:MAX_COMPARED]
+    st.session_state["compare_for"] = ticker
 
 
 def _fiscal_label(end: str) -> str:
@@ -792,8 +805,12 @@ def view_company() -> None:
     company = view.company
     fundamentals = view.fundamentals
 
-    back = "Screen" if _has_screen(recipe) else "Screens"
-    st.button(f"\u2190 Back to {recipe.name if back == 'Screen' else 'Screens'}",
+    back = st.session_state.get("came_from")
+    if back not in ("Screen", "Portfolio", "Criteria", "Data"):
+        back = "Screen" if _has_screen(recipe) else "Screens"
+    if back == "Screen" and not _has_screen(recipe):
+        back = "Screens"
+    st.button(f"\u2190 Back to {recipe.name if back == 'Screen' else back}",
               key="company_back", type="tertiary", on_click=_to, args=(back,))
     placed = result.by_ticker().get(ticker) if result else None
     side = None
@@ -850,23 +867,51 @@ def view_company() -> None:
 
     every, filed = st.tabs(["All criteria", "Financials"])
     with every:
-        orders = ["By group", "Strongest first"]
-        if st.session_state.get("profile_order") not in orders:
-            st.session_state["profile_order"] = orders[0]
-        order = st.segmented_control(
-            "Order", orders, key="profile_order", label_visibility="collapsed",
-        ) or orders[0]
-        write(ui.note(
-            "Each mark is where the company stands, 0 to 100, further right "
-            "being better. Green is the top third, red the bottom third."
-        ))
-        if order == "Strongest first":
+        # Peers chosen for one company are not peers of the next.
+        if st.session_state.get("compare_for") != ticker:
+            st.session_state["compare_for"] = ticker
+            st.session_state["compare"] = []
+        st.session_state["compare"] = [
+            t for t in st.session_state.get("compare", []) if t in tickers and t != ticker
+        ][:MAX_COMPARED]
+        with st.container(key="compare_bar"):
+            bar = st.columns([3, 1.2, 1.6], vertical_alignment="bottom")
+            peers = bar[0].multiselect(
+                "Compare with", [t for t in tickers if t != ticker], key="compare",
+                format_func=_company_label, max_selections=MAX_COMPARED,
+                placeholder=f"Add up to {MAX_COMPARED} companies to set beside it",
+            )
+            bar[1].button("Nearest in its sector", key="compare_near",
+                          use_container_width=True, on_click=_nearest_peers,
+                          args=(ticker,))
+            orders = ["By group", "Strongest first"]
+            if st.session_state.get("profile_order") not in orders:
+                st.session_state["profile_order"] = orders[0]
+            with bar[2]:
+                order = st.segmented_control(
+                    "Order", orders, key="profile_order", label_visibility="collapsed",
+                    disabled=bool(peers),
+                ) or orders[0]
+        if peers:
+            columns = [(t, ui.display_name(PANEL.company(t).name)) for t in [ticker, *peers]]
+            write(ui.note(
+                "Each figure is washed green or red by where that company "
+                "stands among all companies on the line."
+            ))
+            for family in FAMILIES:
+                rows = _compare_rows([ticker, *peers], family)
+                if rows:
+                    write(ui.family(family))
+                    write(ui.compare_table(columns, rows))
+        elif order == "Strongest first":
+            write(ui.note(_PROFILE_KEY))
             rest = [
                 r for rows in by_family.values() for r in rows
                 if r["universe"] is None or r["neutral"]
             ]
             write(ui.profile_table(placed_rows + rest))
         else:
+            write(ui.note(_PROFILE_KEY))
             for family, rows in by_family.items():
                 if not rows:
                     continue
@@ -927,6 +972,7 @@ def _filed_record(ticker: str, fundamentals) -> None:
 # -------------------------------------------------------------- portfolio
 
 SIZES = ("Weights", "Dollar values", "Share counts")
+SIZE_NAMES = {"Weights": "Weight", "Dollar values": "Value", "Share counts": "Shares"}
 SAMPLE = ("AAPL 14", "MSFT 12", "JPM 9", "COST 8", "XOM 7", "UNH 6", "HD 5", "CAT 4")
 
 
@@ -939,56 +985,105 @@ def _sample_holdings() -> None:
     st.session_state["holding_sizes"] = SIZES[0]
 
 
+def _portfolio_screens() -> dict[str, str]:
+    """ref -> name, for every screen a portfolio can be read on: the one
+    being worked on, the saved ones, then the examples."""
+    current = _recipe_from_state()
+    out = {}
+    if _has_screen(current):
+        out["current"] = current.name
+    for item in saved.listing(SCREENS_DIR):
+        if item.name != out.get("current"):
+            out[f"saved:{item.slug}"] = item.name
+    for index, preset in enumerate(_presets()):
+        if preset["name"] not in out.values():
+            out[f"preset:{index}"] = preset["name"]
+    return out
+
+
+def _screen_for(ref: str) -> Recipe:
+    """The screen a ref names, limited to criteria this session has. A
+    saved screen's own formulas are part of the session only once that
+    screen has been opened."""
+    if ref.startswith("preset:"):
+        recipe = Recipe.from_dict(_presets()[int(ref[7:])])
+    elif ref.startswith("saved:"):
+        try:
+            recipe = Recipe.from_dict(json.loads(saved.read(SCREENS_DIR, ref[6:])))
+        except (OSError, ValueError, RecipeError):
+            recipe = Recipe()
+    else:
+        return _recipe_from_state()
+    recipe.picks = [p for p in recipe.picks if p.criterion in PANEL.criteria]
+    recipe.filters = [f for f in recipe.filters if f.criterion in PANEL.criteria]
+    recipe.sectors = [s for s in recipe.sectors if s in _sectors()]
+    return recipe
+
+
+def _open_portfolio_screen(ref: str) -> None:
+    if ref.startswith("preset:"):
+        _open_preset(int(ref[7:]))
+    elif ref.startswith("saved:"):
+        _open_kept(ref[6:])
+    else:
+        st.session_state["view"] = "Screen"
+
+
 def view_portfolio() -> None:
-    recipe = _recipe_from_state()
-    if not _has_screen(recipe):
-        write(ui.head("Portfolio", level=1))
-        write(ui.empty(
-            "A portfolio is read on a screen. Open an example or build one, "
-            "then come back here.", title="Pick a screen first",
+    screens = _portfolio_screens()
+    if st.session_state.get("portfolio_ref") not in screens:
+        st.session_state["portfolio_ref"] = next(iter(screens))
+    rail, main = st.columns([1, 2.4], gap=None)
+    with rail, st.container(key="pf_rail"):
+        write(ui.rail("Screen"))
+        ref = st.selectbox(
+            "Read the holdings on", list(screens), key="portfolio_ref",
+            format_func=lambda r: screens[r] + (" (open now)" if r == "current" else ""),
+        )
+        recipe = _screen_for(ref)
+        counted = [p for p in recipe.picks if p.weight > 0]
+        write(ui.note(
+            f"{_count(len(counted), 'criterion', 'criteria')}, each holding "
+            f"compared with {'its own sector' if recipe.within_sector else 'every company'}."
         ))
-        st.button("Go to Screens", key="portfolio_screens", type="primary",
-                  on_click=_to, args=("Screens",))
-        return
-    cols = st.columns([5, 1], vertical_alignment="bottom")
-    cols[0].markdown(ui.head(
-        "Portfolio",
-        note=f"See how your holdings rank on {recipe.name}.", level=1,
-    ), unsafe_allow_html=True)
-    cols[1].button("Change the screen", key="portfolio_screen",
-                   use_container_width=True, on_click=_to, args=("Screen",))
-    left, right = st.columns([1, 2.2], gap="large")
-    with left:
+        st.button("Change this screen" if ref == "current" else "Open this screen",
+                  key="portfolio_screen", on_click=_open_portfolio_screen, args=(ref,))
+        write(ui.rail("Holdings"))
         # A form, so there is a button to press. Without one the only way
         # to send the box was a key combination nobody is told about.
         with st.form("holdings_form", border=False):
             text = st.text_area(
-                "Holdings", key="holdings", height=220,
-                placeholder="AAPL 12.5\nMSFT 8\nJPM 6\nCOST 4",
+                "One ticker per line, with a number after it", key="holdings",
+                height=220, placeholder="AAPL 12.5\nMSFT 8\nJPM 6\nCOST 4",
             )
             if st.session_state.get("holding_sizes") not in SIZES:
                 st.session_state["holding_sizes"] = SIZES[0]
             kind = st.segmented_control(
-                "The number after each ticker is a", SIZES, key="holding_sizes",
+                "The number is its", SIZES, key="holding_sizes",
+                format_func=SIZE_NAMES.get,
             ) or SIZES[0]
             st.form_submit_button("Rank holdings", type="primary",
                                   use_container_width=True)
         st.button("Try a sample", key="holdings_sample", type="tertiary",
                   on_click=_sample_holdings)
         write(ui.note(
-            "One ticker per line, with a number after it. With no numbers, "
-            "every holding counts equally. Nothing you paste is stored."
+            "With no numbers, every holding counts equally. Nothing you "
+            "paste is stored."
         ))
-    with right:
+    with main, st.container(key="pf_main"):
         _portfolio_reading(recipe, text, kind)
 
 
 def _portfolio_reading(recipe: Recipe, text: str, kind: str) -> None:
     if not (text or "").strip():
+        write(ui.head("Portfolio", level=1,
+                      note=f"See how what you hold ranks on {recipe.name}."))
         write(ui.empty(
-            "Paste your holdings on the left and press Rank holdings.",
-            title="No holdings yet",
+            "Paste your holdings on the left and press Rank holdings, or "
+            "try the sample to see what comes back.", title="No holdings yet",
         ))
+        st.button("Try a sample", key="holdings_sample_main", type="primary",
+                  on_click=_sample_holdings)
         return
     prices = None
     if kind == "Share counts":
@@ -997,62 +1092,129 @@ def _portfolio_reading(recipe: Recipe, text: str, kind: str) -> None:
             for t, view in PANEL.views.items() if view.scalars.get("price")
         }
     holdings = parse_holdings(text, set(PANEL.tickers()), prices)
+    problems = []
     if holdings.unpriced:
-        write(ui.status(
+        problems.append(ui.status(
             "warning", "No price",
             "Left out, because a share count cannot be sized without one: "
             + ", ".join(holdings.unpriced[:20]),
         ))
     if holdings.short:
-        write(ui.status(
+        problems.append(ui.status(
             "warning", "Shorts left out",
             ", ".join(holdings.short[:20])
             + ". This reads long positions only.",
         ))
     if holdings.rejected:
-        write(ui.status("warning", "Not tickers",
-                        "Skipped: " + ", ".join(holdings.rejected[:12])))
+        problems.append(ui.status("warning", "Not tickers",
+                                  "Skipped: " + ", ".join(holdings.rejected[:12])))
     if holdings.unknown:
-        write(ui.status(
+        problems.append(ui.status(
             "warning", "Not covered",
             ", ".join(holdings.unknown[:20])
             + f". The screen covers {len(PANEL.companies):,} large US companies.",
         ))
-    if not holdings.weights:
+    reading = None
+    refused = ""
+    if holdings.weights:
+        try:
+            reading = read_portfolio(PANEL, recipe, holdings)
+        except RecipeError as problem:
+            refused = str(problem)
+    if reading is None:
+        write(ui.head("Portfolio", level=1,
+                      note=f"See how what you hold ranks on {recipe.name}."))
+        for problem in problems:
+            write(problem)
+        if refused:
+            write(ui.status("warning", "Not ranked yet", refused))
         return
-    try:
-        reading = read_portfolio(PANEL, recipe, holdings)
-    except RecipeError as problem:
-        write(ui.status("warning", "Not ranked yet", str(problem)))
-        return
+
+    everyone, _ = _scored(recipe)
+    places = {row.ticker: row.rank for row in everyone.rows} if everyone else {}
     ranked = len(reading.result.rows)
+    side = None
+    if reading.score is not None:
+        side = (fmt.score(reading.score, recipe.method),
+                "Portfolio score, weighted by position size")
+    write(ui.head(
+        "Portfolio", level=1, side=side,
+        note=f"{_count(len(holdings.weights), 'holding')} read on {recipe.name}.",
+    ))
+    for problem in problems:
+        write(problem)
+
+    placed = sorted(reading.result.rows, key=lambda r: -r.score)
+    by_sector: dict[str, float] = {}
+    for ticker, weight in holdings.weights.items():
+        sector = PANEL.company(ticker).sector
+        by_sector[sector] = by_sector.get(sector, 0.0) + weight
+    heaviest = max(by_sector.items(), key=lambda kv: kv[1])
+    ahead = None
+    if everyone and everyone.rows and reading.score is not None:
+        below = sum(1 for row in everyone.rows if row.score < reading.score)
+        ahead = below / len(everyone.rows)
     write(ui.stats([
-        ("Portfolio score", fmt.score(reading.score, recipe.method),
-         "weighted by position size"),
-        ("Holdings ranked", f"{ranked:,} of {len(holdings.weights):,}", ""),
-        ("Screen", recipe.name,
-         _count(len([p for p in recipe.picks if p.weight > 0]), "criterion", "criteria")),
+        ("Holdings ranked", f"{ranked:,} of {len(holdings.weights):,}",
+         "the rest have too little data" if ranked < len(holdings.weights) else ""),
+        ("Scores above", fmt.share(ahead) if ahead is not None else fmt.MISSING,
+         "of the companies ranked"),
+        ("Strongest holding", placed[0].ticker if placed else fmt.MISSING,
+         fmt.score(placed[0].score, recipe.method) if placed else ""),
+        ("Weakest holding", placed[-1].ticker if placed else fmt.MISSING,
+         fmt.score(placed[-1].score, recipe.method) if placed else ""),
     ]))
-    write(ui.holdings_table(PANEL, reading))
-    ordered = sorted(holdings.weights, key=lambda t: -holdings.weights[t])
-    cols = st.columns([3, 1], vertical_alignment="bottom")
-    opened = cols[0].selectbox("Open a holding", ordered, key="holding_open",
-                               format_func=_company_label)
-    if cols[1].button("Open", use_container_width=True, key="holding_go"):
-        _go("Company", opened)
+    chosen = row_table.render(
+        ui.holdings_table(PANEL, reading, places, len(everyone.rows) if everyone else 0),
+        key="holdings_table",
+    )
+    if isinstance(chosen, dict) and chosen.get("open") in PANEL.views and \
+            (chosen.get("seq") or 0) > st.session_state.get("holdings_seq", 0):
+        st.session_state["holdings_seq"] = chosen["seq"]
+        _go("Company", chosen["open"])
+    write(ui.note("Click a holding to open the company."))
+
+    blocks = []
     if reading.exposures and recipe.method == "percentile":
-        rows = [
-            (PANEL.criteria[cid].label, value)
-            for cid, value in reading.exposures.items()
-        ]
-        write(ui.family("Strong and weak points"))
-        write(ui.figure(
-            charts.bars(rows, "Where the portfolio stands on each criterion",
-                        reference=50.0, high=100.0, width=760, toned=True),
-            "The holdings' weighted standing on each criterion, 0 to 100. "
-            "The line at 50 is the middle of the market.",
-            wide=True,
+        lines = sorted(
+            ((PANEL.criteria[cid].label, value) for cid, value in reading.exposures.items()),
+            key=lambda kv: -kv[1],
+        )
+        best, worst = lines[0], lines[-1]
+        if best[1] >= 50 > worst[1]:
+            finding = f"Strongest on {best[0]}, weakest on {worst[0]}."
+        elif worst[1] >= 50:
+            finding = "Better than the typical company on every criterion."
+        else:
+            finding = "Behind the typical company on every criterion."
+        blocks.append(ui.block(
+            "Where is it strong and weak?", finding, ui.versus_rows(lines),
+            "The holdings\u2019 standing on each criterion, weighted by "
+            "position size. The line in the middle is the typical company.",
         ))
+    universe: dict[str, int] = {}
+    for company in PANEL.companies:
+        universe[company.sector] = universe.get(company.sector, 0) + 1
+    shares = sorted(
+        ((sector, by_sector.get(sector, 0.0), count / len(PANEL.companies))
+         for sector, count in universe.items()),
+        key=lambda row: (-row[1], -row[2]),
+    )
+    absent = [sector for sector, mine, _ in shares if mine == 0]
+    blocks.append(ui.block(
+        "Where does the money sit?",
+        f"{heaviest[0]} is {heaviest[1]:.0%} of the portfolio and "
+        f"{universe.get(heaviest[0], 0) / len(PANEL.companies):.0%} of the companies covered.",
+        ui.share_rows(shares, "Your portfolio, by weight", "Companies covered, by count"),
+        (f"Nothing held in {_listed(absent)}." if absent else ""),
+    ))
+    write(f'<div class="as-blocks">{"".join(blocks)}</div>')
+
+
+def _listed(names: list[str]) -> str:
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " or " + names[-1]
 
 
 # ---------------------------------------------------------------- criteria
@@ -1102,7 +1264,7 @@ def view_criteria() -> None:
         else:
             source = ", ".join(sources_of(criterion, LIBRARY.derived)) or "SEC filings"
         rows.append({
-            "label": criterion.label, "better": criterion.better,
+            "id": criterion.id, "label": criterion.label, "better": criterion.better,
             "description": criterion.description,
             "formula": "(your uploaded column)" if criterion.origin == "upload"
             else criterion.formula,
@@ -1489,14 +1651,19 @@ if VIEW == "Screen":
     if flash:
         st.session_state["ws_flash"] = ("error" if flash[0] == "error" else "ok", flash[2])
     view_screen()
+elif VIEW == "Portfolio":
+    # Laid out as the screen is: what you set on the left, what it
+    # gives you on the right, the full width of the window.
+    with st.container(key="pf"):
+        view_portfolio()
+        if flash:
+            write(ui.status(*flash))
 else:
     with st.container(key="page"):
         if flash:
             write(ui.status(*flash))
         if VIEW == "Company":
             view_company()
-        elif VIEW == "Portfolio":
-            view_portfolio()
         elif VIEW == "Criteria":
             view_criteria()
         elif VIEW == "New criterion":
@@ -1506,7 +1673,10 @@ else:
         else:
             view_screens()
 
-write(ui.closing(
-    "Asset Screener. A screening tool, not investment advice.",
-    f"Filings to {DATA_DAY}",
-))
+# The screen is a workspace that fills the window. Every other page is
+# a document, and a document ends.
+if VIEW not in ("Screen", "Portfolio"):
+    write(ui.closing(
+        "Asset Screener. A screening tool, not investment advice.",
+        f"Filings to {DATA_DAY}",
+    ))

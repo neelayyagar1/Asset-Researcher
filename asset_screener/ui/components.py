@@ -7,6 +7,7 @@ things that look like they could not possibly contain markup.
 
 from __future__ import annotations
 
+import math
 import re
 from functools import lru_cache
 from html import escape
@@ -137,12 +138,14 @@ def card(name: str, said: str, small: str = "") -> str:
     )
 
 
-def peek(title: str, note: str) -> str:
-    """The heading of what lies under the ranking, short enough to show
-    in the strip the ranking leaves at the foot of the window."""
-    return _one_line(
-        f'<div class="as-peek"><h2>{_t(title)}</h2><span>{_t(note)}</span></div>'
-    )
+def sample(text: str) -> str:
+    """A few lines of a file, shown as they would be typed. Built from
+    line breaks and hard spaces: the host flattens a <pre>."""
+    lines = []
+    for line in text.splitlines():
+        bare = line.lstrip(" ")
+        lines.append("&nbsp;" * (len(line) - len(bare)) + _t(bare))
+    return f'<div class="as-pre">{"<br>".join(lines)}</div>'
 
 
 def families(rows: list[tuple[str, float | None]]) -> str:
@@ -245,7 +248,10 @@ def stats(items: list[tuple[str, str, str]]) -> str:
 
 def closing(left: str, right: str) -> str:
     return _one_line(
-        f'<footer class="as-close"><span>{_t(left)}</span><span>{_t(right)}</span></footer>'
+        # A div, not a <footer>: the host's own footer is hidden by tag,
+        # and for a long time that rule hid this one with it.
+        f'<div class="as-close" role="contentinfo"><span>{_t(left)}</span>'
+        f"<span>{_t(right)}</span></div>"
     )
 
 
@@ -391,14 +397,35 @@ def _standing(position: float | None, toned: bool) -> str:
     return f'{mark}<span class="as-at {kind}">{position:.0f}</span>'
 
 
+def _versus(position: float | None) -> str:
+    """Where a company sits against the middle of its own sector: a bar
+    out from the centre, to the right when it is ahead of the typical
+    company there and to the left when it is behind.
+
+    Drawn differently from the standing beside it on purpose, and never
+    coloured. Two columns of green and red marks were two copies of one
+    reading; this one answers a different question, at a glance: is the
+    company better or worse than the sector it is in."""
+    if position is None or not math.isfinite(position):
+        return '<span class="as-vs empty" aria-hidden="true"></span>'
+    at = min(max(position, 0.0), 100.0)
+    side = "ahead of" if at > 50 else "behind" if at < 50 else "level with"
+    left, width = (50.0, at - 50.0) if at >= 50 else (at, 50.0 - at)
+    return (
+        f'<span class="as-vs" role="img" aria-label="{at:.0f} out of 100 in its '
+        f'sector, {side} the middle"><i style="left:{left:.1f}%;width:{width:.1f}%">'
+        f'</i></span><span class="as-at">{at:.0f}</span>'
+    )
+
+
 def profile_table(rows: list[dict]) -> str:
     """One family of criteria for one company.
 
-    Each row: label, value, standing in the universe, standing in its
-    sector. A neutral criterion has no better direction, so its strip
-    shows plain position and says so. A standing in the top third is
-    green and one in the bottom third red; a neutral criterion has no
-    good end, so it is never coloured.
+    Each row: label, value, standing among all companies, and how far it
+    sits from the middle of its own sector. A neutral criterion has no
+    better direction, so its strip shows plain position and says so. A
+    standing in the top third is green and one in the bottom third red;
+    the sector bar is never coloured, and neither is a neutral criterion.
     """
     body = []
     for r in rows:
@@ -422,13 +449,51 @@ def profile_table(rows: list[dict]) -> str:
             f'<tr><td>{_t(r["label"])}{tag}{group}</td>'
             f'<td class="num">{_t(r["value"])}</td>'
             f'<td>{_standing(r["universe"], toned)}</td>'
-            f'<td>{_standing(r["sector"], toned)}</td></tr>'
+            f'<td>{_versus(r["sector"])}</td></tr>'
         )
     return _one_line(
         _WRAP + '<table class="as-table as-profile"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col" class="num">Value</th>'
         '<th scope="col">Among all companies</th>'
-        '<th scope="col">In its sector</th></tr></thead>'
+        '<th scope="col">Against its sector</th></tr></thead>'
+        f'<tbody>{"".join(body)}</tbody></table></div>'
+    )
+
+
+def compare_table(columns: list[tuple[str, str]], rows: list[dict]) -> str:
+    """Several companies side by side, one row per criterion.
+
+    Each cell is the filed value, washed green or red by where that
+    company stands among all companies - the same wash as the ranking -
+    so the strongest and weakest on a line show without reading a digit.
+    The first column is the company whose page this is.
+    """
+    heads = "".join(
+        f'<th scope="col" class="num{" own" if i == 0 else ""}"><b>{_t(ticker)}</b>'
+        f"<small>{_t(name)}</small></th>"
+        for i, (ticker, name) in enumerate(columns)
+    )
+    body = []
+    for r in rows:
+        cells = []
+        for cell in r["cells"]:
+            if cell["not_applicable"]:
+                cells.append(f'<td class="num quiet">{fmt.NOT_APPLICABLE}</td>')
+                continue
+            at = cell["standing"]
+            wash = ""
+            if at is not None and not r["neutral"]:
+                tone = "good" if at >= 50 else "bad"
+                wash = f' style="--tone:var(--{tone});--a:{abs(at - 50) / 50 * 0.3:.3f}"'
+                said = f' title="Stands {at:.0f} of 100 among all companies"'
+            else:
+                said = ""
+            cells.append(f'<td class="num c"{wash}{said}><span>{_t(cell["value"])}</span></td>')
+        tag = ' <span class="quiet">(no better direction)</span>' if r["neutral"] else ""
+        body.append(f'<tr><td>{_t(r["label"])}{tag}</td>{"".join(cells)}</tr>')
+    return _one_line(
+        _WRAP + '<table class="as-table as-compare"><thead><tr>'
+        f'<th scope="col">Criterion</th>{heads}</tr></thead>'
         f'<tbody>{"".join(body)}</tbody></table></div>'
     )
 
@@ -450,47 +515,123 @@ def history_table(labels: list[str], rows: list[tuple[str, list[str]]]) -> str:
 
 # -------------------------------------------------------------- portfolio
 
-def holdings_table(panel, reading) -> str:
+def holdings_table(panel, reading, places: dict[str, int] | None = None,
+                   ranked: int = 0) -> str:
+    """The holdings, largest first. Each row opens its company.
+
+    `places` is each holding's rank among every company the screen
+    ranks, and `ranked` how many that is: a score says how good, a
+    place says against whom.
+    """
     rows = reading.result.by_ticker()
     recipe = reading.result.recipe
     weak = set(reading.weakest)
+    places = places or {}
     body = []
     ordered = sorted(
         reading.holdings.weights.items(), key=lambda kv: -kv[1]
     )
+    top = max((w for _, w in ordered), default=0.0) or 1.0
     for ticker, weight in ordered:
         company = panel.company(ticker)
         row = rows.get(ticker)
+        opens = (
+            f'<tr data-open="{_t(ticker)}" tabindex="0" role="link" '
+            f'aria-label="Open {_t(display_name(company.name))}">'
+        )
+        who = (
+            f'<td class="tk">{_t(ticker)}</td>'
+            f'<td class="who">{_t(display_name(company.name))}'
+            f"<small>{_t(company.sector)}</small></td>"
+            f'<td class="num"><span class="as-cell">{weight:.1%}'
+            f'<span class="as-meter"><i style="width:{weight / top * 100:.0f}%"></i></span>'
+            "</span></td>"
+        )
         if row is None:
             reason = reading.result.excluded.get(ticker, "Not ranked")
             body.append(
-                f'<tr><td class="tk">{_t(ticker)}</td>'
-                f'<td class="who">{_t(display_name(company.name))}'
-                f"<small>{_t(company.sector)}</small></td>"
-                f'<td class="num">{weight:.1%}</td>'
-                f'<td class="num quiet">{fmt.MISSING}</td>'
-                f'<td class="said" colspan="2">{_t(reason)}</td></tr>'
+                f'{opens}{who}<td class="num quiet">{fmt.MISSING}</td>'
+                f'<td class="said" colspan="2">{_t(reason)}</td>'
+                '<td class="go" aria-hidden="true">\u203a</td></tr>'
             )
             continue
+        place = places.get(ticker)
+        placed = f"{place:,} of {ranked:,}" if place and ranked else fmt.MISSING
         flag = "Weakest fifth of the holdings" if ticker in weak else ""
         body.append(
-            f'<tr><td class="tk">{_t(ticker)}</td>'
-            f'<td class="who">{_t(display_name(company.name))}'
-            f"<small>{_t(company.sector)}</small></td>"
-            f'<td class="num">{weight:.1%}</td>'
-            f'<td class="num lead">{_t(fmt.score(row.score, recipe.method))}</td>'
-            f'<td class="num quiet">{_t(fmt.share(row.coverage))}</td>'
-            f'<td class="said">{_t(flag)}</td></tr>'
+            f'{opens}{who}'
+            '<td class="num lead"><span class="as-cell">'
+            f"{_t(fmt.score(row.score, recipe.method))}"
+            f"{_meter(row.score, recipe.method)}</span></td>"
+            f'<td class="num">{_t(placed)}</td>'
+            f'<td class="said">{_t(flag)}</td>'
+            '<td class="go" aria-hidden="true">\u203a</td></tr>'
         )
     return _one_line(
-        _WRAP + '<table class="as-table"><thead><tr>'
+        _WRAP + '<table class="as-table as-holdings"><thead><tr>'
         '<th scope="col">Ticker</th><th scope="col">Company</th>'
         '<th scope="col" class="num">Weight</th>'
         '<th scope="col" class="num">Score</th>'
-        '<th scope="col" class="num">Covered</th>'
-        '<th scope="col">Note</th></tr></thead>'
-        f'<tbody>{"".join(body)}</tbody></table></div>'
+        '<th scope="col" class="num">Place among all</th>'
+        '<th scope="col">Note</th><th scope="col"><span class="as-hide">Open</span></th>'
+        f'</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
     )
+
+
+def versus_rows(rows: list[tuple[str, float]]) -> str:
+    """A standing per line, drawn out from the middle of the market and
+    coloured by which side it lands: the portfolio is better or worse
+    than the typical company on that criterion, and that is what green
+    and red mean everywhere else on the page."""
+    body = []
+    for label, at in rows:
+        at = min(max(at, 0.0), 100.0)
+        kind = "good" if at > 50 else "bad" if at < 50 else ""
+        left, width = (50.0, at - 50.0) if at >= 50 else (at, 50.0 - at)
+        body.append(
+            f'<div class="as-line"><span class="nm">{_t(label)}</span>'
+            f'<span class="as-vs wide {kind}" role="img" aria-label="{at:.0f} out of 100">'
+            f'<i style="left:{left:.1f}%;width:{width:.1f}%"></i></span>'
+            f'<b class="{kind}">{at:.0f}</b></div>'
+        )
+    return _one_line(f'<div class="as-lines">{"".join(body)}</div>')
+
+
+def share_rows(rows: list[tuple[str, float, float]], ours: str, theirs: str) -> str:
+    """Two shares per line - the portfolio's and the market's - on one
+    track, so where the money is and is not shows as a gap."""
+    top = max([max(a, b) for _, a, b in rows] + [0.1])
+    body = []
+    for label, mine, market in rows:
+        body.append(
+            f'<div class="as-line"><span class="nm">{_t(label)}</span>'
+            '<span class="as-pair" role="img" '
+            f'aria-label="{mine:.0%} of {_t(ours)}, {market:.0%} of {_t(theirs)}">'
+            f'<i style="width:{mine / top * 100:.1f}%"></i>'
+            f'<u style="left:{market / top * 100:.1f}%"></u></span>'
+            f"<b>{mine:.0%}</b><small>{market:.0%}</small></div>"
+        )
+    key = (
+        f'<div class="as-key"><span><i class="bar"></i>{_t(ours)}</span>'
+        f'<span><i class="tick"></i>{_t(theirs)}</span></div>'
+    )
+    return _one_line(f'{key}<div class="as-lines pair">{"".join(body)}</div>')
+
+
+def block(title: str, finding: str, body: str, note: str = "") -> str:
+    """A question in small capitals, its answer as a heading, the
+    evidence under it. The shape every part of the Analysis view has."""
+    foot = f'<p class="as-cap">{_t(note)}</p>' if note else ""
+    return _one_line(
+        f'<section class="as-block"><span class="as-q">{_t(title)}</span>'
+        f"<h3>{_t(finding)}</h3>{body}{foot}</section>"
+    )
+
+
+def rail(title: str, side: str = "") -> str:
+    """The heading of a group in a page's left rail."""
+    aside = f'<span class="as-q">{_t(side)}</span>' if side else ""
+    return _one_line(f'<div class="as-railhead"><h2>{_t(title)}</h2>{aside}</div>')
 
 
 # ---------------------------------------------------------------- library
@@ -506,7 +647,8 @@ def library_table(rows: list[dict]) -> str:
     inputs come from, and how much of the universe it covers."""
     body = "".join(
         f'<tr><td class="who"><b>{_t(r["label"])}</b>'
-        f'<small>{_t(_DIRECTION.get(r["better"], ""))}</small></td>'
+        f'<small>{_t(_DIRECTION.get(r["better"], ""))}</small>'
+        + (f'<small class="id">{_t(r["id"])}</small>' if r.get("id") else "") + "</td>"
         f'<td class="said">{_t(r["description"])}</td>'
         f'<td class="formula">{_t(r["formula"])}</td>'
         f'<td class="quiet">{_t(r["source"])}</td>'

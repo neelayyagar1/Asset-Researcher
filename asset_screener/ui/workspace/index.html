@@ -49,20 +49,25 @@
     <div class="head">
       <div class="title"><input id="name" type="text" maxlength="120" spellcheck="false" aria-label="Screen name"><button id="screens" class="caret" aria-haspopup="true" aria-expanded="false" aria-label="Open another screen"></button><div class="menu" id="screen-menu"></div></div>
       <p class="sum" id="sum"></p>
+      <button class="tease" id="tease" hidden></button>
       <div class="acts"><button class="btn" id="reset" disabled>Reset</button><button class="btn" id="csv">Export CSV</button><button class="btn pri" id="save">Save</button></div>
     </div>
-    <div class="tabs" role="tablist"><button role="tab" id="tab-rank" aria-selected="true">Ranked <span></span></button><button role="tab" id="tab-out" aria-selected="false">Not ranked <span></span></button>
+    <div class="tabs" role="tablist"><button role="tab" id="tab-rank" aria-selected="true">Ranked <span></span></button><button role="tab" id="tab-an" aria-selected="false">Analysis</button><button role="tab" id="tab-out" aria-selected="false">Not ranked <span></span></button>
       <span class="key" id="key">Worse <i></i> Better than the group</span></div>
     <div class="scroll" id="scroll" tabindex="0" aria-label="Ranking">
       <table id="rank"><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table>
       <table id="out" hidden><thead><tr><th><span class="h">Company</span></th><th><span class="h">Sector</span></th><th><span class="h">Why it is not ranked</span></th></tr></thead><tbody id="obody"></tbody></table>
+      <div class="an" id="an" hidden></div>
       <div class="blank" id="blank" hidden></div>
     </div>
     <aside class="panel" id="panel" aria-label="Company"></aside>
   </main>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="tip" id="tip" hidden></div>
 <script src="score.js"></script>
+<script src="analysis.js"></script>
+<script src="analysis-view.js"></script>
 <script src="workspace.js"></script>
 </body>
 </html>
