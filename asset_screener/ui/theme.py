@@ -107,11 +107,6 @@ body, [data-testid="stAppViewContainer"] { font-family: var(--ui);
 .st-key-pf_rail { padding: var(--s5); gap: var(--s3); }
 .st-key-pf_rail [data-testid="stElementContainer"]:has(.as-railhead):not(:first-child) {
   margin-top: var(--s4); padding-top: var(--s5); border-top: 1px solid var(--line); }
-.st-key-pf_rail [data-testid="stButtonGroup"] { flex-wrap: nowrap; }
-.st-key-pf_rail [data-testid="stButtonGroup"] button { flex: 1 1 0; min-width: 0;
-  padding: 0 var(--s1); }
-.st-key-pf_rail [data-testid="stButtonGroup"] button [data-testid="stMarkdownContainer"] {
-  overflow: visible; }
 .st-key-pf_main { padding: var(--s6) var(--s6) var(--s7); gap: var(--s4);
   max-width: 1120px; }
 .st-key-pf_main iframe { display: block; width: 100%; border: 0; }
