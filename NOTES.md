@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1206 tests, no network, about two minutes. Every fix below was
+1209 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -948,6 +948,11 @@ technical audit. What changed:
   `.env`, which also holds the passphrase, so the gate appeared
   mid-session and the criterion was never added. Fixed, with a test.
 
+- **The builder, simplified.** The criteria were listed twice, as chips
+  in the search box and again as rows. Now the search box only adds,
+  each row has its own Remove, the share column appears only when the
+  weights do not add to 100, and the scoring choices sit in one row.
+
 Left alone, on purpose: the Home headline ("Every criterion, weighted
 your way.") reads as a slogan and PRODUCT.md says no slogans, but it is
 your line. Touch targets are under 44px on a phone; this is a desktop
@@ -1261,7 +1266,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 333 tests on the screen, no network, in the main suite. The
+- 336 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

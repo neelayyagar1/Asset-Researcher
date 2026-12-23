@@ -70,6 +70,44 @@ def _open_example(index: int = 0):
     return at.run() if at.session_state["view"] != "Screen" else at
 
 
+def _add(at, *criteria):
+    """Choose criteria one at a time in the search box, as a reader does."""
+    for cid in criteria:
+        at.selectbox(key="pick_add").set_value(cid)
+        at = at.run()
+    return at
+
+
+def test_the_search_box_adds_to_one_list_and_empties(store_path):
+    """The criteria were on the page twice: as chips in the box they were
+    chosen in, and again as the rows under it."""
+    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
+    assert not at.exception
+    assert at.session_state["picks"] == ["gross_margin", "revenue_cagr_5y"]
+    assert at.session_state["pick_add"] is None
+    assert "gross_margin" not in at.selectbox(key="pick_add").options
+    assert not [m for m in at.multiselect if m.key == "picks"]
+    assert rendered_markup(at).count("<b>Gross margin</b>") == 1
+
+
+def test_a_criterion_is_removed_from_its_own_row(store_path):
+    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
+    at.button(key="rm::gross_margin").click()
+    at = at.run()
+    assert not at.exception
+    assert at.session_state["picks"] == ["revenue_cagr_5y"]
+    assert "<b>Gross margin</b>" not in rendered_markup(at)
+
+
+def test_a_share_is_shown_only_when_the_weights_do_not_add_to_100(store_path):
+    at = _open_example()   # the example's weights add to 100
+    assert "as-share" not in rendered_markup(at).split("</style>")[-1]
+    at.number_input(key=at.number_input[0].key).set_value(75.0)
+    at = at.run()
+    body = rendered_markup(at).split("</style>")[-1]
+    assert "as-share" in body and "The weights add to 150" in page_text(at)
+
+
 def test_it_opens_on_a_first_page_that_says_where_to_go(store_path):
     at = _open()
     assert not at.exception
@@ -111,9 +149,7 @@ def test_a_screen_survives_a_visit_to_another_view(store_path):
     """It did not. Streamlit drops a widget's value on a run that does
     not draw it, so opening a company threw the reader's criteria away
     and the next visit put the first example back in their place."""
-    at = _open("Screen")
-    at.multiselect(key="picks").set_value(["gross_margin", "revenue_cagr_5y"])
-    at = at.run()
+    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
     at.text_input(key="recipe_name").set_value("Mine")
     at.number_input(key="w::gross_margin").set_value(35.0)
     at = at.run()
@@ -128,9 +164,7 @@ def test_a_screen_survives_a_visit_to_another_view(store_path):
 
 
 def test_a_saved_screen_is_on_the_first_page_and_opens_from_it(store_path):
-    at = _open("Screen")
-    at.multiselect(key="picks").set_value(["gross_margin"])
-    at = at.run()
+    at = _add(_open("Screen"), "gross_margin")
     at.text_input(key="recipe_name").set_value("Fat margins")
     at = at.run()
     at.button(key="screen_save").click()

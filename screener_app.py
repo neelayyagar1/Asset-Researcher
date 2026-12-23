@@ -413,6 +413,21 @@ def _browse_dialog() -> None:
         st.rerun()
 
 
+def _add_pick() -> None:
+    """The search box's choice joins the list and the box empties."""
+    cid = st.session_state.get("pick_add")
+    held = list(st.session_state.get("picks", []))
+    if cid in PANEL.criteria and cid not in held:
+        st.session_state["picks"] = held + [cid]
+    st.session_state["pick_add"] = None
+
+
+def _remove_pick(cid: str) -> None:
+    st.session_state["picks"] = [
+        c for c in st.session_state.get("picks", []) if c != cid
+    ]
+
+
 def _screen_builder() -> None:
     top = st.columns([3.2, 0.8, 0.9, 0.8], vertical_alignment="bottom")
     top[0].text_input("Screen name", key="recipe_name")
@@ -435,84 +450,109 @@ def _screen_builder() -> None:
         st.session_state["pending_clear"] = True
         st.rerun()
 
+    picks = [c for c in st.session_state.get("picks", []) if c in PANEL.criteria]
+    st.session_state["picks"] = picks
     row = st.columns([5, 1], vertical_alignment="bottom")
-    row[0].multiselect(
-        "Criteria", _criterion_options(), key="picks",
-        format_func=_option_label,
+    # One search box that adds. The list below is the only place the
+    # screen's criteria are shown; they used to be listed twice, once as
+    # chips in this box and again as the rows under it.
+    row[0].selectbox(
+        "Add a criterion", [c for c in _criterion_options() if c not in picks],
+        index=None, key="pick_add", format_func=_option_label,
         placeholder="Type to search: margin, growth, insider buying...",
+        on_change=_add_pick,
     )
     if row[1].button("Browse all", use_container_width=True, key="browse_open"):
-        held = set(st.session_state.get("picks", []))
         for cid in PANEL.criteria:
-            st.session_state[f"br::{cid}"] = cid in held
+            st.session_state[f"br::{cid}"] = cid in picks
         st.session_state["browse_find"] = ""
         _browse_dialog()
-
-    picks = [c for c in st.session_state.get("picks", []) if c in PANEL.criteria]
     if not picks:
         return
-    left, right = st.columns([1.7, 1], gap="large")
-    with left:
-        write(ui.family("Weights"))
-        for cid in picks:
-            if f"w::{cid}" not in st.session_state:
-                st.session_state[f"w::{cid}"] = 10.0
-            if f"d::{cid}" not in st.session_state:
-                better = PANEL.criteria[cid].better
-                st.session_state[f"d::{cid}"] = (
-                    HIGHER if better == "higher" else LOWER if better == "lower" else None
-                )
-        total = sum(float(st.session_state.get(f"w::{c}") or 0.0) for c in picks)
-        for cid in picks:
-            criterion = PANEL.criteria[cid]
-            cols = st.columns([3, 1.2, 0.7, 1.9], vertical_alignment="center")
-            # Escaped: a label can arrive in a screen file somebody else
-            # sent, and this block is rendered as markup.
-            cols[0].markdown(
-                f"<b>{ui.text(criterion.label)}</b><br>"
-                f"<span class='as-sub'>{ui.text(criterion.family)}</span>",
+
+    for cid in picks:
+        if f"w::{cid}" not in st.session_state:
+            st.session_state[f"w::{cid}"] = 10.0
+        if f"d::{cid}" not in st.session_state:
+            better = PANEL.criteria[cid].better
+            st.session_state[f"d::{cid}"] = (
+                HIGHER if better == "higher" else LOWER if better == "lower" else None
+            )
+    total = sum(float(st.session_state.get(f"w::{c}") or 0.0) for c in picks)
+    # Weights are relative. When they add to 100 the number typed is
+    # already the share; only when they do not is the share worth a column.
+    shares = total > 0 and abs(total - 100.0) > 1e-6
+    write(ui.family("Criteria and weights"))
+    widths = [3.4, 1.1, 0.6, 1.7, 0.8] if shares else [3.4, 1.1, 1.7, 0.8]
+    last = len(widths) - 1
+    heads = st.columns(widths)
+    heads[1].markdown("<span class='as-sub'>Weight</span>", unsafe_allow_html=True)
+    heads[last - 1].markdown(
+        "<span class='as-sub'>Better when</span>", unsafe_allow_html=True,
+    )
+    for cid in picks:
+        criterion = PANEL.criteria[cid]
+        cols = st.columns(widths, vertical_alignment="center")
+        # Escaped: a label can arrive in a screen file somebody else
+        # sent, and this block is rendered as markup.
+        cols[0].markdown(
+            f"<b>{ui.text(criterion.label)}</b> "
+            f"<span class='as-sub'>{ui.text(criterion.family)}</span>",
+            unsafe_allow_html=True,
+        )
+        cols[1].number_input(
+            f"Weight for {criterion.label}", min_value=0.0, max_value=1000.0,
+            step=5.0, format="%.0f", key=f"w::{cid}",
+            label_visibility="collapsed",
+        )
+        if shares:
+            weight = float(st.session_state.get(f"w::{cid}") or 0.0)
+            cols[2].markdown(
+                f"<span class='as-share'>{weight / total:.0%}</span>",
                 unsafe_allow_html=True,
             )
-            cols[1].number_input(
-                f"Weight for {criterion.label}", min_value=0.0, max_value=1000.0,
-                step=5.0, format="%.0f", key=f"w::{cid}",
-                label_visibility="collapsed",
-            )
-            weight = float(st.session_state.get(f"w::{cid}") or 0.0)
-            share = f"{weight / total:.0%}" if total > 0 else "0%"
-            cols[2].markdown(
-                f"<span class='as-share'>{share}</span>", unsafe_allow_html=True,
-            )
-            cols[3].selectbox(
-                f"Direction for {criterion.label}", [HIGHER, LOWER],
-                key=f"d::{cid}", label_visibility="collapsed",
-                placeholder="Which way is better?",
-            )
-    with right:
-        write(ui.family("Scoring"))
-        st.radio("Compare each company with", [UNIVERSE, SECTOR], key="within",
-                 horizontal=True)
-        st.multiselect("Sectors", _sectors(), key="sectors",
-                       placeholder="Every sector")
-        if st.session_state.get("combine") not in COMBINE_LABELS:
-            st.session_state["combine"] = "average"
-        combine = st.selectbox(
-            "Combine the criteria by", list(COMBINE_LABELS), key="combine",
-            format_func=COMBINE_LABELS.get,
+        cols[last - 1].selectbox(
+            f"Direction for {criterion.label}", [HIGHER, LOWER],
+            key=f"d::{cid}", label_visibility="collapsed",
+            placeholder="Which way is better?",
         )
+        cols[last].button(
+            "Remove", key=f"rm::{cid}", use_container_width=True,
+            on_click=_remove_pick, args=(cid,),
+        )
+    if shares:
+        write(ui.note(
+            f"The weights add to {total:.0f}, so each counts for the share shown."
+        ))
+
+    write(ui.family("Scoring"))
+    cols = st.columns(3, gap="medium")
+    cols[0].selectbox("Compare each company with", [UNIVERSE, SECTOR], key="within")
+    cols[1].multiselect("Sectors", _sectors(), key="sectors",
+                        placeholder="Every sector")
+    if st.session_state.get("combine") not in COMBINE_LABELS:
+        st.session_state["combine"] = "average"
+    combine = cols[2].selectbox(
+        "Combine the criteria by", list(COMBINE_LABELS), key="combine",
+        format_func=COMBINE_LABELS.get, help=" ".join(
+            f"{COMBINE_LABELS[k]}: {COMBINE_HELP[k]}" for k in COMBINE_LABELS
+        ),
+    )
+    if combine != "average":
         write(ui.note(COMBINE_HELP[combine]))
-        with st.expander("Scoring method and coverage"):
-            st.radio(
-                "Score each criterion as a", [PERCENTILE, ZSCORE], key="method",
-                help="A percentile rank ignores outliers and is the default. "
-                     "A z-score lets the size of a difference count.",
-            )
-            if "min_coverage" not in st.session_state:
-                st.session_state["min_coverage"] = int(round(DEFAULT_MIN_COVERAGE * 100))
-            st.slider(
-                "Rank a company only if it has data for at least this share "
-                "of the screen (%)", 10, 100, key="min_coverage", step=1,
-            )
+    with st.expander("Scoring method and coverage"):
+        st.radio(
+            "Score each criterion as a", [PERCENTILE, ZSCORE], key="method",
+            horizontal=True,
+            help="A percentile rank ignores outliers and is the default. "
+                 "A z-score lets the size of a difference count.",
+        )
+        if "min_coverage" not in st.session_state:
+            st.session_state["min_coverage"] = int(round(DEFAULT_MIN_COVERAGE * 100))
+        st.slider(
+            "Rank a company only if it has data for at least this share "
+            "of the screen (%)", 10, 100, key="min_coverage", step=1,
+        )
     _filters_drawer(st)
 
 
