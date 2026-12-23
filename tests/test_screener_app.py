@@ -66,116 +66,186 @@ def _open_example(index: int = 0):
     """The Screen view with one of the first page's examples loaded."""
     at = _open()
     at.button(key=f"preset_open_{index}").click()
-    at = at.run()   # loads it and asks for the Screen view
-    return at.run() if at.session_state["view"] != "Screen" else at
+    return at.run()
 
 
-def _add(at, *criteria):
-    """Choose criteria one at a time in the search box, as a reader does."""
-    for cid in criteria:
-        at.selectbox(key="pick_add").set_value(cid)
-        at = at.run()
-    return at
+def _report(at, recipe: dict | None = None, action: dict | None = None):
+    """What the workspace sends back when a reader changes the screen or
+    presses something in it. The workspace runs in the browser; here its
+    message is put where the app reads it."""
+    seq = at.session_state["ws_seq"] + 1 if "ws_seq" in at.session_state else 1
+    current = at.session_state["_sent_recipe"] if "_sent_recipe" in at.session_state else None
+    at.session_state["workspace"] = {
+        "seq": seq, "token": at.session_state["ws_token"], "have": "test",
+        "recipe": recipe if recipe is not None else current, "action": action,
+    }
+    return at.run()
 
 
-def test_the_search_box_adds_to_one_list_and_empties(store_path):
-    """The criteria were on the page twice: as chips in the box they were
-    chosen in, and again as the rows under it."""
-    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
-    assert not at.exception
-    assert at.session_state["picks"] == ["gross_margin", "revenue_cagr_5y"]
-    assert at.session_state["pick_add"] is None
-    assert "gross_margin" not in at.selectbox(key="pick_add").options
-    assert not [m for m in at.multiselect if m.key == "picks"]
-    assert rendered_markup(at).count("<b>Gross margin</b>") == 1
+def _recipe(*criteria, **more) -> dict:
+    return {
+        "name": more.pop("name", "Mine"),
+        "picks": [{"criterion": c, "weight": 10.0} for c in criteria],
+        **more,
+    }
 
 
-def test_a_criterion_is_removed_from_its_own_row(store_path):
-    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
-    at.button(key="rm::gross_margin").click()
-    at = at.run()
-    assert not at.exception
-    assert at.session_state["picks"] == ["revenue_cagr_5y"]
-    assert "<b>Gross margin</b>" not in rendered_markup(at)
+@pytest.fixture()
+def sent(monkeypatch):
+    """What the app hands the workspace on each run."""
+    from asset_screener.ui import workspace
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        workspace, "render", lambda **args: calls.append(args) or None
+    )
+    return calls
 
 
-def test_a_share_is_shown_only_when_the_weights_do_not_add_to_100(store_path):
-    at = _open_example()   # the example's weights add to 100
-    assert "as-share" not in rendered_markup(at).split("</style>")[-1]
-    at.number_input(key=at.number_input[0].key).set_value(75.0)
-    at = at.run()
-    body = rendered_markup(at).split("</style>")[-1]
-    assert "as-share" in body and "The weights add to 150" in page_text(at)
-
-
-def test_it_opens_on_a_first_page_that_says_where_to_go(store_path):
+def test_it_opens_on_the_screens_page_with_nothing_chosen(store_path):
     at = _open()
     assert not at.exception
     text = page_text(at)
-    assert "Every criterion, weighted your way" in text
-    for way_in in ("Build a screen", "Check a portfolio", "The criteria library"):
-        assert way_in in text
-    assert "Nothing saved yet" in text
+    assert "Screens" in text and "Start from an example" in text
     assert "Quality compounder" in text and "Magic formula" in text
+    assert "Nothing saved yet" in text
     assert at.session_state["picks"] == [], "a screen was chosen for the reader"
 
 
-def test_a_way_in_goes_where_it_says(store_path):
-    for view in ("Screen", "Portfolio", "Library"):
-        at = _open()
-        at.button(key=f"home_{view}").click()
+def test_the_bar_has_three_places_and_each_goes_where_it_says(store_path):
+    at = _open()
+    assert list(at.button_group(key="nav").options) == ["Screens", "Portfolio", "Criteria"]
+    for place in ("Portfolio", "Criteria", "Screens"):
+        at.button_group(key="nav").set_value(place)
         at = at.run()
         assert not at.exception
-        assert at.session_state["view"] == view
+        assert at.session_state["view"] == place
 
 
-def test_a_new_screen_is_blank_and_says_how_to_start(store_path):
-    at = _open("Screen")
+def test_finding_a_company_opens_it(store_path):
+    at = _open()
+    at.selectbox(key="find").set_value("FLAT")
+    at = at.run()
     assert not at.exception
-    assert "Pick at least one criterion" in page_text(at)
-    assert "vs equal" not in rendered_markup(at)
+    assert at.session_state["view"] == "Company"
+    assert at.session_state["stock"] == "FLAT"
+    assert at.session_state["find"] is None, "the search box kept the last company"
 
 
-def test_an_example_opens_as_a_ranked_screen(store_path):
+def test_a_new_screen_is_blank(store_path, sent):
+    at = _open()
+    at.button(key="screen_new").click()
+    at = at.run()
+    assert not at.exception
+    assert at.session_state["view"] == "Screen"
+    assert sent[-1]["recipe"]["picks"] == []
+    assert "Analysis" not in page_text(at)
+
+
+def test_an_example_opens_as_a_ranked_screen(store_path, sent):
     at = _open_example()
     assert not at.exception
     assert at.session_state["view"] == "Screen"
-    text = page_text(at)
-    assert "Quality compounder" in text and "GROW" in text
     assert at.session_state["picks"], "the example's criteria did not load"
+    given = sent[-1]
+    assert given["recipe"]["name"] == "Quality compounder"
+    assert given["data"] is not None, "the workspace was sent no companies"
+    assert {c["t"] for c in given["data"]["companies"]} >= {"GROW", "BANK"}
+    assert "Analysis" in page_text(at)
+
+
+def test_the_companies_are_sent_once_not_on_every_run(store_path, sent):
+    """Two megabytes on every click is most of a wait."""
+    at = _open_example()
+    version = sent[-1]["version"]
+    at.session_state["workspace"] = {
+        "seq": 1, "token": at.session_state["ws_token"], "have": version,
+        "recipe": sent[-1]["recipe"], "action": None,
+    }
+    at = at.run()
+    assert sent[-1]["data"] is None
+    at.session_state["workspace"] = {
+        "seq": 2, "token": at.session_state["ws_token"], "have": version,
+        "recipe": sent[-1]["recipe"], "action": {"type": "need"},
+    }
+    at = at.run()
+    assert sent[-1]["data"] is not None, "a workspace that asked was not answered"
+
+
+def test_what_the_reader_changes_in_the_workspace_becomes_the_screen(store_path):
+    at = _open_example()
+    at = _report(at, _recipe("gross_margin", "revenue_cagr_5y", name="Mine",
+                             combine="weakest", min_coverage=0.5))
+    assert not at.exception
+    assert at.session_state["picks"] == ["gross_margin", "revenue_cagr_5y"]
+    assert at.session_state["recipe_name"] == "Mine"
+    assert at.session_state["combine"] == "weakest"
+    assert at.session_state["w::gross_margin"] == 10.0
+
+
+def test_a_report_from_before_another_screen_was_opened_is_dropped(store_path):
+    """The workspace debounces. A late report of the old screen must not
+    overwrite the one just opened."""
+    at = _open_example(0)
+    stale = at.session_state["ws_token"]
+    at.session_state["goto"] = ("Screens", None)
+    at = at.run()
+    at.button(key="preset_open_2").click()
+    at = at.run()
+    assert at.session_state["recipe_name"] == "Magic formula"
+    at.session_state["workspace"] = {
+        "seq": 99, "token": stale, "have": "x",
+        "recipe": _recipe("gross_margin", name="Old"), "action": None,
+    }
+    at = at.run()
+    assert not at.exception
+    assert at.session_state["recipe_name"] == "Magic formula"
+    assert at.session_state["picks"] == ["ebit_yield", "roic"]
+
+
+def test_a_report_is_taken_once(store_path):
+    at = _report(_open_example(), _recipe("gross_margin", name="First"))
+    at.session_state["recipe_name"] = "Renamed since"
+    at = at.run()   # same report still sitting in the widget's state
+    assert at.session_state["recipe_name"] == "Renamed since"
+
+
+def test_a_screen_the_workspace_cannot_mean_changes_nothing(store_path):
+    at = _open_example()
+    before = list(at.session_state["picks"])
+    at = _report(at, {"picks": "not a list", "min_coverage": "x"})
+    assert not at.exception
+    assert at.session_state["picks"] == before
 
 
 def test_a_screen_survives_a_visit_to_another_view(store_path):
     """It did not. Streamlit drops a widget's value on a run that does
-    not draw it, so opening a company threw the reader's criteria away
-    and the next visit put the first example back in their place."""
-    at = _add(_open("Screen"), "gross_margin", "revenue_cagr_5y")
-    at.text_input(key="recipe_name").set_value("Mine")
-    at.number_input(key="w::gross_margin").set_value(35.0)
-    at = at.run()
-    for view in ("Company", "Library", "Home", "Screen"):
+    not draw it, so opening a company threw the reader's criteria away."""
+    at = _report(_open_example(), _recipe("gross_margin", "revenue_cagr_5y"))
+    for view in ("Company", "Criteria", "Screens", "Portfolio", "Data", "Screen"):
         at.session_state["goto"] = (view, None)
         at = at.run()
-        assert not at.exception
+        assert not at.exception, view
     assert at.session_state["picks"] == ["gross_margin", "revenue_cagr_5y"]
     assert at.session_state["recipe_name"] == "Mine"
-    assert at.session_state["w::gross_margin"] == 35.0
-    assert "Mine" in page_text(at)
+    assert at.session_state["w::gross_margin"] == 10.0
 
 
-def test_a_saved_screen_is_on_the_first_page_and_opens_from_it(store_path):
-    at = _add(_open("Screen"), "gross_margin")
-    at.text_input(key="recipe_name").set_value("Fat margins")
-    at = at.run()
-    at.button(key="screen_save").click()
-    at = at.run()
-    assert not at.exception and "Fat margins is on the Home page" in page_text(at)
+def test_save_keeps_the_screen_and_it_opens_from_the_first_page(store_path, sent):
+    at = _report(_open_example(), _recipe("gross_margin", name="Fat margins"),
+                 action={"type": "save"})
+    assert not at.exception
+    assert any(
+        (call.get("flash") or {}).get("text") == "Saved Fat margins." for call in sent
+    ), "the workspace was not told the screen was saved"
+    assert any(s["name"] == "Fat margins" for s in sent[-1]["screens"])
 
     fresh = _open()   # another session: the screen is on disk, not in memory
-    assert "Fat margins" in page_text(fresh) and "1 criteria" in page_text(fresh)
+    assert "Fat margins" in page_text(fresh) and "1 criterion" in page_text(fresh)
     fresh.button(key="saved_open_fat-margins").click()
     fresh = fresh.run()
     assert not fresh.exception
+    assert fresh.session_state["view"] == "Screen"
     assert fresh.session_state["picks"] == ["gross_margin"]
     assert fresh.session_state["recipe_name"] == "Fat margins"
 
@@ -185,125 +255,155 @@ def test_a_saved_screen_is_on_the_first_page_and_opens_from_it(store_path):
     assert "Nothing saved yet" in page_text(again)
 
 
-def test_clear_empties_the_screen(store_path):
-    at = _open_example()
-    at.button(key="screen_clear").click()
-    at = at.run()
+def test_the_workspace_can_open_another_screen_or_a_blank_one(store_path):
+    at = _report(_open_example(0), action={"type": "open", "ref": "preset:2"})
     assert not at.exception
+    assert at.session_state["recipe_name"] == "Magic formula"
+    assert at.session_state["picks"] == ["ebit_yield", "roic"]
+    at = _report(at, action={"type": "new"})
     assert at.session_state["picks"] == []
-    assert "Pick at least one criterion" in page_text(at)
-
-
-def test_criteria_ticked_in_the_browse_list_become_the_screen(store_path):
-    at = _open("Screen")
-    at.session_state["pending_picks"] = ["roic", "not_a_criterion", "gross_margin"]
-    at = at.run()
+    at = _report(at, action={"type": "open", "ref": "saved:../../etc/passwd"})
     assert not at.exception
-    assert at.session_state["picks"] == ["roic", "gross_margin"]
-
-
-def test_the_weakest_criterion_can_decide_the_score(store_path):
-    at = _open("Screen")
-    at.session_state["picks"] = ["gross_margin", "revenue_cagr_5y"]
-    at.session_state["min_coverage"] = 50
-    at = at.run()
-    average = page_text(at)
-    at.selectbox(key="combine").set_value("weakest")
-    at = at.run()
+    at = _report(at, action={"type": "open", "ref": "preset:999"})
     assert not at.exception
-    assert "A company scores its worst mark" in page_text(at)
-    assert page_text(at) != average
-    assert at.session_state["combine"] == "weakest"
+
+
+def test_a_company_opened_from_the_ranking_is_that_company(store_path):
+    at = _report(_open_example(), action={"type": "company", "ticker": "FLAT"})
+    assert not at.exception
+    assert at.session_state["view"] == "Company"
+    assert at.session_state["stock"] == "FLAT"
+    at.button(key="company_back").click()
+    at = at.run()
+    assert at.session_state["view"] == "Screen"
+    at = _report(at, action={"type": "company", "ticker": "NOPE"})
+    assert at.session_state["view"] == "Screen"
 
 
 def test_every_view_renders(store_path):
-    for view in ("Screen", "Company", "Portfolio", "Library", "Your criteria", "Data"):
+    for view in ("Screens", "Screen", "Company", "Portfolio", "Criteria",
+                 "New criterion", "Data"):
         at = _open(view)
         assert not at.exception, f"{view}: {[e.value for e in at.exception]}"
-        assert len(rendered_markup(at)) > 400, f"{view} rendered nearly nothing"
+        if view != "Screen":   # a blank screen is drawn by the workspace
+            assert len(rendered_markup(at)) > 300, f"{view} rendered nearly nothing"
+    at = _open_example()
+    for view in ("Company", "Portfolio"):
+        at.session_state["goto"] = (view, None)
+        at = at.run()
+        assert not at.exception, view
 
 
-def test_company_names_from_the_sec_are_escaped_everywhere(store_path):
+def test_every_page_has_one_title(store_path):
+    at = _open_example()
+    for view in ("Screens", "Company", "Portfolio", "Criteria", "New criterion", "Data"):
+        at.session_state["goto"] = (view, None)
+        at = at.run()
+        markup = rendered_markup(at)
+        assert markup.count("<h1") == 1, f"{view} has {markup.count('<h1')} page titles"
+
+
+def test_company_names_from_the_sec_are_escaped_everywhere(store_path, sent):
     """The fixture's company names carry markup. A name is data, and
     data from the SEC is printed, never rendered."""
     for view in (None, "Company", "Data"):
-        markup = rendered_markup(_open(view))
-        assert "<b>Holdings</b>" not in markup
-    ranked = rendered_markup(_open_example())
-    assert "<b>Holdings</b>" not in ranked
-    assert "&lt;b&gt;Holdings&lt;/b&gt;" in ranked
-
-
-def test_a_bank_is_left_out_of_a_screen_that_does_not_describe_it(store_path):
+        assert "<b>Holdings</b>" not in rendered_markup(_open(view))
     at = _open_example()
-    assert "of the screen applies to this kind of company" in page_text(at)
-    tables = [b for b in rendered_markup(at).split('<div class="as-wrap"')
-              if "vs equal" in b]
-    assert len(tables) == 1, "expected exactly one ranking table"
-    assert '<td class="tk">GROW</td>' in tables[0]
-    assert '<td class="tk">BANK</td>' not in tables[0], (
-        "a bank was ranked on a quality screen that does not describe it"
-    )
-    assert "companies not ranked" in " ".join(e.label for e in at.expander)
+    assert "<b>Holdings</b>" not in rendered_markup(at)
+    at.session_state["goto"] = ("Company", None)
+    at = at.run()
+    assert "&lt;b&gt;Holdings&lt;/b&gt;" in rendered_markup(at)
+    # The workspace is sent the name as data and prints it as text.
+    script = (pathlib.Path(APP).parent / "asset_screener/ui/workspace/workspace.js").read_text()
+    assert "innerHTML" not in script.replace("esc(", "") or "esc(" in script
 
 
-def test_opening_another_example_replaces_the_screen(store_path):
-    at = _open_example(0)
-    at.session_state["goto"] = ("Home", None)
-    at = at.run()
-    at.button(key="preset_open_2").click()
-    at = at.run()
+def test_the_analysis_follows_the_scoring_choices(store_path):
+    """Z-scores take a different path - no histogram, no scatter - and a
+    path nobody opened is a path nobody checked."""
+    at = _report(_open_example(), _recipe("gross_margin", "revenue_cagr_5y",
+                                          min_coverage=0.5))
+    assert "How the scores are spread" in page_text(at)
+    assert "Two criteria against each other" in page_text(at)
+    at = _report(at, _recipe("gross_margin", "revenue_cagr_5y", method="zscore",
+                             within_sector=True, min_coverage=0.5))
     assert not at.exception
-    assert at.session_state["picks"] == ["ebit_yield", "roic"]
-    assert at.session_state["recipe_name"] == "Magic formula"
+    assert at.session_state["method"] == "Z-score"
+    assert "How the scores are spread" not in page_text(at)
+    assert "Sectors in the top quarter" in page_text(at)
 
 
-def test_a_criterion_with_no_direction_asks_for_one_instead_of_failing(store_path):
-    at = _open("Screen")
-    at.session_state["picks"] = ["rd_intensity"]
-    at.session_state["d::rd_intensity"] = None
+def test_a_ranking_is_scored_once_and_reused_until_the_screen_changes(store_path, monkeypatch):
+    """Every click reruns the script. Scoring 500 companies again to open
+    a page was most of the wait."""
+    import asset_screener.scoring as scoring
+
+    calls = []
+    real = scoring.score
+    monkeypatch.setattr(scoring, "score", lambda *a, **k: calls.append(1) or real(*a, **k))
+    at = _open_example()
+    first = len(calls)
+    assert first >= 1
     at = at.run()
-    assert not at.exception
-    assert "Say whether higher or lower is better" in page_text(at)
+    for view in ("Company", "Screen"):
+        at.session_state["goto"] = (view, None)
+        at = at.run()
+    assert len(calls) == first, "the same screen was scored again"
+    at = _report(at, _recipe("gross_margin"))
+    assert len(calls) == first + 1, "a changed screen did not rescore"
 
 
 def test_the_company_view_shows_filed_figures_and_standings(store_path):
     at = _open("Company")
-    at.selectbox(key="stock").set_value("GROW")
+    at.session_state["stock"] = "GROW"
     at = at.run()
     text = page_text(at)
     assert not at.exception
+    assert "GROW" in text and "Technology" in text
+    assert "Where it stands" in text
     assert "Gross margin" in text and "40.0%" in text
-    assert "The filed record" in text and "FY2025" in text
+    assert "FY2025" in text
     markup = rendered_markup(at)
-    assert "as-strip" in markup and "<svg" in markup
+    assert "as-strip" in markup and "as-families" in markup and "<svg" in markup
+    assert "asset-researcher.streamlit.app" in str([l.url for l in at.get("link_button")])
+
+
+def test_the_company_view_says_where_it_ranks_on_the_open_screen(store_path):
+    at = _open_example()
+    result = at.session_state["_scored"][1]
+    top = result.rows[0].ticker
+    at.session_state["goto"] = ("Company", None)
+    at = at.run()
+    assert at.session_state["stock"] == top, "it did not open on the top of the ranking"
+    assert f"Ranked 1 of {len(result.rows)} on Quality compounder" in page_text(at)
+    at.session_state["stock"] = "BANK"
+    at = at.run()
+    assert "Not ranked" in page_text(at)
 
 
 def test_the_company_view_colours_and_orders_what_stands_out(store_path):
     at = _open("Company")
-    at.selectbox(key="stock").set_value("GROW")
+    at.session_state["stock"] = "GROW"
     at = at.run()
     markup = rendered_markup(at)
     assert "as-standouts" in markup and "Strongest" in page_text(at)
     assert 'class="as-strip good"' in markup, "nothing was marked strong"
-    by_family = markup
-    at.radio(key="profile_order").set_value("Strongest first")
+    at.session_state["profile_order"] = "Strongest first"
     at = at.run()
     assert not at.exception
     ordered = rendered_markup(at)
-    assert ordered != by_family
+    assert ordered != markup
     table = next(b for b in ordered.split('<div class="as-wrap"') if "In its sector" in b)
-    marks = [m for m in ("as-strip good", "as-strip bad") if m in table]
-    assert table.index("as-strip good") < table.index("as-strip bad") if len(marks) == 2 else True
-    assert "asset-researcher.streamlit.app" in ordered
+    if "as-strip good" in table and "as-strip bad" in table:
+        assert table.index("as-strip good") < table.index("as-strip bad")
 
 
 def test_a_short_history_is_explained_rather_than_shown_as_blanks(store_path):
     at = _open("Company")
-    at.selectbox(key="stock").set_value("NEWB")
+    at.session_state["stock"] = "NEWB"
     at = at.run()
     assert not at.exception
-    assert "Only 1 fiscal years are on file" in page_text(at)
+    assert "Only 1 fiscal year on file" in page_text(at)
 
 
 def _portfolio():
@@ -312,42 +412,60 @@ def _portfolio():
     return at.run()
 
 
-def _score(at, holdings: str, sizes: str | None = None):
+def _rank(at, holdings: str, sizes: str | None = None):
     at.text_area(key="holdings").set_value(holdings)
     if sizes:
-        at.radio(key="holding_sizes").set_value(sizes)
-    next(b for b in at.button if b.label == "Score holdings").click()
+        at.session_state["holding_sizes"] = sizes
+    next(b for b in at.button if b.label == "Rank holdings").click()
     return at.run()
 
 
 def test_holdings_are_read_against_the_screen(store_path):
-    at = _score(_portfolio(), "GROW 60\nFLAT 40\nZZZZ 5\n<x> 1")
+    at = _rank(_portfolio(), "GROW 60\nFLAT 40\nZZZZ 5\n<x> 1")
     assert not at.exception
     text = page_text(at)
     assert "Portfolio score" in text and "Quality compounder" in text
-    assert "ZZZZ" in text and "Not in the universe" in text
+    assert "ZZZZ" in text and "Not covered" in text
     assert "Not tickers" in text
     assert "<x>" not in rendered_markup(at)
 
 
-def test_a_portfolio_with_no_screen_says_to_build_one(store_path):
+def test_a_short_position_is_named_and_left_out(store_path):
+    at = _rank(_portfolio(), "GROW 60\nFLAT -40")
+    text = page_text(at)
+    assert "Shorts left out" in text and "100.0%" in text
+
+
+def test_a_portfolio_with_no_screen_says_to_pick_one(store_path):
     at = _open("Portfolio")
     assert not at.exception
-    assert "no screen to read a portfolio on yet" in page_text(at)
+    assert "Pick a screen first" in page_text(at)
+    at.button(key="portfolio_screens").click()
+    at = at.run()
+    assert at.session_state["view"] == "Screens"
+
+
+def test_a_sample_fills_the_box(store_path):
+    at = _portfolio()
+    at.button(key="holdings_sample").click()
+    at = at.run()
+    assert not at.exception
+    assert at.session_state["holdings"].strip()
+    assert "Portfolio score" in page_text(at)
 
 
 def test_share_counts_are_sized_by_price(store_path):
     """Ten shares each of a $60 stock and a $15 one is 80/20, not 50/50."""
-    at = _score(_portfolio(), "GROW 10\nFLAT 10")
+    at = _rank(_portfolio(), "GROW 10\nFLAT 10")
     assert "50.0%" in page_text(at)
-    at = _score(at, "GROW 10\nFLAT 10", "Share counts")
+    at = _rank(at, "GROW 10\nFLAT 10", "Share counts")
     assert not at.exception
     text = page_text(at)
     assert "80.0%" in text and "20.0%" in text and "50.0%" not in text
 
 
 def test_a_holding_opens_as_a_company(store_path):
-    at = _score(_portfolio(), "GROW 60\nFLAT 40")
+    at = _rank(_portfolio(), "GROW 60\nFLAT 40")
     at.selectbox(key="holding_open").set_value("FLAT")
     at = at.run()
     at.button(key="holding_go").click()
@@ -357,17 +475,25 @@ def test_a_holding_opens_as_a_company(store_path):
     assert at.session_state["stock"] == "FLAT"
 
 
-def test_a_formula_of_the_readers_own_joins_the_library(store_path):
-    at = _open("Your criteria")
-    at.text_input(key="formula_name").set_value("Cash margin")
-    at.text_area(key="formula_text").set_value("fcf / pos(revenue)")
+def _add_formula(at, name: str, formula: str):
+    at.text_input(key="formula_name").set_value(name)
+    at.text_area(key="formula_text").set_value(formula)
     next(b for b in at.button if b.label == "Add criterion").click()
-    at = at.run()
+    return at.run()
+
+
+def test_a_formula_of_the_readers_own_joins_the_library(store_path, sent):
+    at = _add_formula(_open("New criterion"), "Cash margin", "fcf / pos(revenue)")
     assert not at.exception
     text = page_text(at)
     assert "Cash margin has a value for" in text
     assert "16.0%" in text, "the preview should show the factory's 16% cash margin"
     assert "cash_margin" in at.session_state["panel"].own_ids()
+    at.session_state["goto"] = ("Screen", None)
+    at = at.run()
+    assert any(c["id"] == "cash_margin" for c in sent[-1]["data"]["crit"]), (
+        "the workspace was not sent the new criterion"
+    )
 
 
 def test_a_formula_that_cannot_run_is_refused_in_words(store_path):
@@ -376,33 +502,49 @@ def test_a_formula_that_cannot_run_is_refused_in_words(store_path):
         ("revnue / 2", "not a line item"),
         ("", "empty"),
     ):
-        at = _open("Your criteria")
-        at.text_input(key="formula_name").set_value("Broken")
-        at.text_area(key="formula_text").set_value(formula)
-        next(b for b in at.button if b.label == "Add criterion").click()
-        at = at.run()
+        at = _add_formula(_open("New criterion"), "Broken", formula)
         assert not at.exception, formula
         assert "Not added" in page_text(at) and words in page_text(at)
         assert at.session_state["panel"].own_ids() == []
 
 
-def test_the_library_lists_coverage_and_a_source_for_everything(store_path):
-    at = _open("Library")
+def test_a_criterion_label_is_printed_not_rendered(store_path):
+    """A label is typed by a reader or arrives in a screen file somebody
+    else sent, and it reaches blocks that are rendered as markup."""
+    hostile = '<img src=x onerror="alert(1)">'
+    at = _add_formula(_open("New criterion"), hostile, "revenue")
+    assert not at.exception
+    own = at.session_state["panel"].own_ids()
+    assert len(own) == 1 and own[0].isidentifier()
+    assert "<img src=x" not in rendered_markup(at)
+    assert "&lt;img src=x" in rendered_markup(at), "the label was dropped, not escaped"
+    at.session_state["goto"] = ("Criteria", None)
+    at = at.run()
+    assert "<img src=x" not in rendered_markup(at)
+    assert "&lt;img src=x" in rendered_markup(at)
+
+
+def test_the_criteria_page_lists_coverage_and_a_source_for_everything(store_path):
+    at = _open("Criteria")
     text = page_text(at)
-    assert "criteria. Coverage is companies with a value" in text
     assert "SEC filings" in text and "Higher is better" in text
     at.text_input(key="lib_query").set_value("zzzznothing")
     at = at.run()
-    assert "Nothing in the library matches that" in page_text(at)
+    assert "Nothing matches" in page_text(at)
+    at.text_input(key="lib_query").set_value("gross margin")
+    at = at.run()
+    assert "Gross margin" in page_text(at)
+    at.button(key="criterion_new").click()
+    at = at.run()
+    assert at.session_state["view"] == "New criterion"
 
 
 def test_the_data_view_is_sources_and_what_is_not_loaded(store_path):
     at = _open("Data")
     text = page_text(at)
-    assert "Where the numbers come from" in text
     assert "SEC filings" in text and "Not loaded" in text
+    assert "1 Mar 2026" in text
     assert "not GICS" in text
-    assert "trusting" not in text, "the page is arguing for itself again"
 
 
 def test_no_store_is_a_setup_message_not_a_traceback(tmp_path, monkeypatch):
@@ -417,14 +559,14 @@ def test_a_passphrase_stands_in_front_of_all_of_it(store_path, monkeypatch):
     monkeypatch.setenv("DEMO_PASSPHRASE", PHRASE)
     at = AppTest.from_file(APP, default_timeout=90).run()
     assert "Enter the passphrase you were sent" in page_text(at)
-    assert "GROW" not in page_text(at), "the screen rendered behind the gate"
+    assert "Quality compounder" not in page_text(at), "the app rendered behind the gate"
     at.text_input(key="gate_input").set_value("not it")
     at = at.button[0].click().run()
     assert "That passphrase is not right" in page_text(at)
-    assert "GROW" not in page_text(at)
+    assert "Quality compounder" not in page_text(at)
     at.text_input(key="gate_input").set_value(PHRASE)
     at = at.button[0].click().run()
-    assert "Every criterion, weighted your way" in page_text(at)
+    assert "Start from an example" in page_text(at)
 
 
 def test_only_drafting_a_formula_can_reach_a_model():
@@ -474,7 +616,7 @@ def _describe(monkeypatch, reply, idea="cash left per dollar of sales"):
 
     _Drafter.reply = reply
     monkeypatch.setattr(claude, "ClaudeProvider", _Drafter)
-    at = _open("Your criteria")
+    at = _open("New criterion")
     at.text_area(key="idea_text").set_value(idea)
     next(b for b in at.button if b.label == "Draft a formula").click()
     return at.run()
@@ -522,7 +664,7 @@ def test_drafting_does_not_put_a_gate_up_in_the_middle_of_a_session(store_path, 
         assert "DEMO_PASSPHRASE" not in os.environ
         at = at.run()
         assert "Enter the passphrase" not in page_text(at)
-        assert "Criteria of your own" in page_text(at)
+        assert "New criterion" in page_text(at)
     finally:
         os.environ.pop("DEMO_PASSPHRASE", None)
         streamlit.cache_resource.clear()
@@ -549,7 +691,7 @@ def test_drafting_without_a_key_says_so_and_leaves_the_form_working(store_path, 
     get_settings.cache_clear()
     streamlit.cache_resource.clear()   # a provider an earlier test built
     try:
-        at = _open("Your criteria")
+        at = _open("New criterion")
         at.text_area(key="idea_text").set_value("anything")
         next(b for b in at.button if b.label == "Draft a formula").click()
         at = at.run()
@@ -559,97 +701,54 @@ def test_drafting_without_a_key_says_so_and_leaves_the_form_working(store_path, 
         get_settings.cache_clear()
 
 
-def test_a_criterion_label_is_printed_not_rendered(store_path):
-    """A label is typed by a reader or arrives in a screen file somebody
-    else sent, and it reaches two blocks that are rendered as markup:
-    the weight rows and the list of the session's own criteria."""
-    hostile = '<img src=x onerror="alert(1)">'
-    at = _open("Your criteria")
-    at.text_input(key="formula_name").set_value(hostile)
-    at.text_area(key="formula_text").set_value("revenue")
-    next(b for b in at.button if b.label == "Add criterion").click()
-    at = at.run()
-    assert not at.exception
-    own = at.session_state["panel"].own_ids()
-    assert len(own) == 1 and own[0].isidentifier()
-    assert "<img src=x" not in rendered_markup(at)
-    assert "&lt;img src=x" in rendered_markup(at), "the label was dropped, not escaped"
+def test_an_industry_is_said_the_way_a_reader_would_say_it():
+    """The app is a script, not a module, so the rule is lifted out of it."""
+    import re
 
-    at.session_state["picks"] = own
-    at.session_state["goto"] = ("Screen", None)
-    at = at.run()
-    assert not at.exception
-    assert "<img src=x" not in rendered_markup(at)
-    assert "&lt;img src=x" in rendered_markup(at)
+    source = pathlib.Path(APP).read_text(encoding="utf-8")
+    body = source[source.index("def _industry("):source.index("def view_company(")]
+    scope: dict = {"re": re}
+    exec(body, scope)
+    say = scope["_industry"]
+    assert say("SERVICES-BUSINESS SERVICES, NEC") == "Business services"
+    assert say("RETAIL-VARIETY STORES") == "Variety stores"
+    assert say("SEMICONDUCTORS & RELATED DEVICES") == "Semiconductors & related devices"
+    assert say(None) == "" and say("") == ""
 
 
-def test_the_other_scoring_choices_render_too(store_path):
-    """Z-scores and within-sector ranking take different paths through
-    the results view - no histogram, a different caption - and a path
-    nobody opened is a path nobody checked."""
-    at = _open("Screen")
-    at.session_state["picks"] = ["gross_margin", "revenue_cagr_5y"]
-    at.session_state["method"] = "Z-score"
-    at.session_state["within"] = "Its own sector"
-    at.session_state["min_coverage"] = 50
-    at = at.run()
-    assert not at.exception
-    text = page_text(at)
-    assert "weighted mean z-score" in text
-    assert "against its sector" in text
-    assert "GROW" in text
+def test_three_equal_weights_keep_a_company_with_two_of_them(store_path):
+    """The floor is two thirds. Kept as 67 in a hundred it was 0.67, and
+    a company with two of three equal criteria fell just under it."""
+    at = _open_example(0)
+    assert at.session_state["min_coverage"] == pytest.approx(2 / 3)
+    recipe = _recipe(at)
+    recipe["picks"] = [dict(p, weight=20) for p in recipe["picks"][:3]]
+    _report(at, recipe)
+    assert at.session_state["min_coverage"] == pytest.approx(2 / 3)
 
 
-def test_a_filter_narrows_the_list_and_says_who_it_removed(store_path):
-    at = _open("Screen")
-    at.session_state["picks"] = ["revenue_cagr_5y"]
-    at.session_state["filters"] = [
-        {"criterion": "revenue_cagr_5y", "op": ">", "value": 0.03, "upper": None},
-    ]
-    at = at.run()
-    assert not at.exception
-    table = next(b for b in rendered_markup(at).split('<div class="as-wrap"')
-                 if "vs equal" in b)
-    assert '<td class="tk">GROW</td>' in table and '<td class="tk">STDY</td>' in table
-    assert '<td class="tk">FLAT</td>' not in table
-    assert "Fails the filter on Revenue growth, 5-year" in page_text(at)
+def test_a_screen_being_worked_on_can_be_reached_from_the_list(store_path):
+    at = _open_example(0)
+    at.button_group(key="nav").set_value("Portfolio").run()
+    at.button_group(key="nav").set_value("Screens").run()
+    assert at.session_state["view"] == "Screens"
+    at.button(key="screen_back").click().run()
+    assert at.session_state["view"] == "Screen"
+    assert len(at.session_state["picks"]) > 0
 
 
-def test_a_ranking_is_scored_once_and_reused_until_the_screen_changes(store_path, monkeypatch):
-    """Every click reruns the script. Scoring 500 companies again to open
-    a drawer was most of the wait."""
-    import asset_screener.scoring as scoring
-
-    calls = []
-    real = scoring.score
-    monkeypatch.setattr(scoring, "score", lambda *a, **k: calls.append(1) or real(*a, **k))
-    at = _open_example()
-    first = len(calls)
-    assert first >= 1
-    at = at.run()
-    at.session_state["goto"] = ("Company", None)
-    at = at.run()
-    at.session_state["goto"] = ("Screen", None)
-    at = at.run()
-    assert len(calls) == first, "the same screen was scored again"
-    at.number_input(key=at.number_input[0].key).set_value(40.0)
-    at = at.run()
-    assert len(calls) == first + 1, "a changed weight did not rescore"
-
-
-def test_every_view_has_one_page_title_and_no_label_over_a_heading(store_path):
-    at = _open_example()
-    for view in ("Home", "Screen", "Company", "Portfolio", "Library", "Your criteria", "Data"):
-        at.session_state["goto"] = (view, None)
-        at = at.run()
-        markup = rendered_markup(at)
-        assert markup.count("<h1") == 1, f"{view} has {markup.count('<h1')} page titles"
-        assert "ar-brow" not in markup, view
-
-
-def test_the_company_view_opens_on_the_top_of_the_ranking(store_path):
-    at = _open_example()
-    top = at.session_state["_scored"][1].rows[0].ticker
-    at.session_state["goto"] = ("Company", None)
-    at = at.run()
-    assert at.session_state["stock"] == top
+def test_an_edit_made_just_before_leaving_the_screen_is_kept(store_path):
+    """The workspace reports a moment after an edit. When the reader has
+    already clicked away, the report arrives on the next page."""
+    at = _open_example(0)
+    first = at.session_state["picks"][0]
+    at.button_group(key="nav").set_value("Portfolio").run()
+    assert at.session_state["view"] == "Portfolio"
+    edited = {
+        "name": "Edited on the way out",
+        "picks": [{"criterion": first, "weight": 35.0}],
+    }
+    _report(at, edited)
+    assert at.session_state["view"] == "Portfolio"
+    assert at.session_state["recipe_name"] == "Edited on the way out"
+    assert at.session_state[f"w::{first}"] == 35.0

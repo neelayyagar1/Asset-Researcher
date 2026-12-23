@@ -32,46 +32,121 @@ def _one_line(markup: str) -> str:
     return _RUNS.sub(" ", _BETWEEN.sub("><", markup.strip()))
 
 
+# Abbreviations EDGAR writes without vowels, which are not initials.
+_ABBREVIATED = {"LTD", "GRP", "MFG", "HLDGS", "INTL", "TR", "CTR", "SVCS", "FINL", "BK"}
+_SMALL_WORDS = {"OF", "AND", "THE", "FOR"}
+_KEPT = {"REIT", "USA", "US", "LLC", "PLC", "NV", "SA", "AG", "LP"}
+_COMPANY_WORDS = {"CORP", "CORP.", "INC", "INC.", "CO", "CO."}
+
+
+def _is_initials(word: str) -> bool:
+    """TJX, CSX, AT&T: capitals with no vowel among them, or joined by
+    an ampersand. A guess, and the only one a name alone allows."""
+    letters = word.strip(".,")
+    if "&" in letters and len(letters) > 1:
+        return True
+    return (
+        letters.isalpha() and 2 <= len(letters) <= 4
+        and not set(letters) & set("AEIOU") and letters not in _ABBREVIATED
+    )
+
+
 def display_name(name: str) -> str:
     """An EDGAR conformed name, made fit to print."""
-    cleaned = re.sub(r"\s*/\w+/?\s*$", "", name).strip()
-    if cleaned.isupper():
-        keep = {"REIT", "USA", "LLC", "PLC", "NV", "SA", "AG", "LP"}
-        words = [
-            w if w in keep or (len(w) <= 3 and not w.isalpha()) else w.title()
-            for w in cleaned.split()
-        ]
-        cleaned = " ".join(words)
-    return cleaned
+    # The state or "NEW" EDGAR appends: /DE/, /DE, / MA, \\DE\\, or a
+    # slash with nothing after it.
+    cleaned = re.sub(r"\s*[/\\]\s*\w*\s*[/\\]?\s*$", "", name).strip()
+    shouting = cleaned.isupper()
+    words = []
+    for position, word in enumerate(cleaned.split()):
+        bare = word.strip(".,")
+        if not shouting:
+            # A name in mixed case is the filer's own, apart from the
+            # words it left in capitals: NEWMONT Corp, Duke Energy CORP.
+            if bare.isalpha() and bare.isupper() and (
+                len(bare) >= 5 or word in _COMPANY_WORDS
+            ):
+                word = word.title()
+        elif position and bare in _SMALL_WORDS:
+            word = word.lower()
+        elif not (
+            bare in _KEPT or _is_initials(word)
+            or (len(word) <= 3 and any(c.isdigit() for c in word))
+        ):
+            word = word.title()
+        words.append(word)
+    return " ".join(words)
 
 
 # ------------------------------------------------------------------ shell
 
-def topbar(where: str) -> str:
+def brand() -> str:
+    return '<span class="as-brand">Asset Screener</span>'
+
+
+def as_of(day: str) -> str:
+    return f'<div class="as-asof">Filings to {_t(day)}</div>' if day else ""
+
+
+def loading() -> str:
     return _one_line(
-        '<div class="ar-topbar"><span class="brand"><i></i>'
-        f'Asset Screener</span><span class="where">{_t(where)}</span></div>'
+        '<div class="as-loading" role="status"><b>Asset Screener</b>'
+        "<span>Reading the filings. This takes up to a minute the "
+        "first time.</span><i></i></div>"
     )
 
 
 def gate() -> str:
     return _one_line(
-        '<div class="ar-gate"><span class="brand"><i></i></span>'
-        "<h1>Asset Screener</h1>"
+        '<div class="as-gate"><h1>Asset Screener</h1>'
         "<p>Enter the passphrase you were sent.</p></div>"
     )
 
 
-def opening(companies: int, criteria: int) -> str:
-    """The first screen's two lines: the claim, and what to do."""
+_LEVELS = {"success": "ok", "warning": "warn", "error": "bad"}
+
+
+def status(level: str, tag: str, message: str) -> str:
+    """One line that says what happened: a short tag, then the sentence."""
+    kind = _LEVELS.get(level, "")
     return _one_line(
-        '<div class="ar-head ar-open"><h1 class="ar-sr">Asset Screener</h1>'
-        '<p class="lead">Every criterion, weighted your way.</p>'
-        f'<p class="sub">{criteria:,} criteria from SEC filings and market '
-        f"data across {companies:,} companies. Choose the ones you care "
-        "about, say how much each matters, and every company is ranked on "
-        "exactly that.</p></div>"
+        f'<div class="as-status {kind}" role="status"><b>{_t(tag)}</b>'
+        f"<span>{_t(message)}</span></div>"
     )
+
+
+def card(name: str, said: str, small: str = "") -> str:
+    """A screen you can open: its name, one line, how much is in it."""
+    return _one_line(
+        f'<div class="as-card"><b>{_t(name)}</b><span>{_t(said)}</span>'
+        + (f"<small>{_t(small)}</small>" if small else "") + "</div>"
+    )
+
+
+def peek(title: str, note: str) -> str:
+    """The heading of what lies under the ranking, short enough to show
+    in the strip the ranking leaves at the foot of the window."""
+    return _one_line(
+        f'<div class="as-peek"><h2>{_t(title)}</h2><span>{_t(note)}</span></div>'
+    )
+
+
+def families(rows: list[tuple[str, float | None]]) -> str:
+    """One bar per family: the company's average standing, 0 to 100."""
+    cells = []
+    for name, at in rows:
+        if at is None:
+            cells.append(
+                f'<div><span>{_t(name)}</span><b class="none">{fmt.MISSING}</b>'
+                "<i></i></div>"
+            )
+            continue
+        kind = charts.tone(at)
+        cells.append(
+            f'<div><span>{_t(name)}</span><b class="{kind}">{at:.0f}</b>'
+            f'<i><u class="{kind}" style="width:{min(max(at, 0.0), 100.0):.0f}%"></u></i></div>'
+        )
+    return _one_line(f'<div class="as-families">{"".join(cells)}</div>')
 
 
 # A table wider than the page scrolls inside this, and a region that
@@ -80,13 +155,6 @@ _WRAP = (
     '<div class="as-wrap" tabindex="0" role="region" '
     'aria-label="Table. Scrolls sideways when it is wider than the page.">'
 )
-
-
-def step(title: str, said: str) -> str:
-    """One of the first page's three ways in."""
-    return _one_line(
-        f'<div class="as-step"><h2>{_t(title)}</h2><p>{_t(said)}</p></div>'
-    )
 
 
 def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) -> str:
@@ -108,13 +176,22 @@ def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) ->
     )
 
 
-def head(title: str, note: str = "", level: int = 2) -> str:
-    """A heading and, optionally, one line under it. No label above it:
-    the heading says what the section is, and a second, smaller name for
-    the same thing is noise. `level=1` is the page's own title."""
+def head(title: str, note: str = "", level: int = 2, eyebrow: str = "",
+         side: tuple[str, str] | None = None) -> str:
+    """A heading and, optionally, one line under it. `level=1` is the
+    page's own title. `eyebrow` is the line of facts above a name (a
+    ticker and its sector); `side` is one figure set against the title."""
     tag = "h1" if level == 1 else "h2"
+    above = f'<div class="as-eyebrow">{_t(eyebrow)}</div>' if eyebrow else ""
     sub = f"<p>{_t(note)}</p>" if note else ""
-    return _one_line(f'<div class="ar-head"><{tag}>{_t(title)}</{tag}>{sub}</div>')
+    aside = (
+        f'<div class="side"><b>{_t(side[0])}</b><span>{_t(side[1])}</span></div>'
+        if side else ""
+    )
+    name = "as-head" if level == 1 else "as-head as-section"
+    return _one_line(
+        f'<div class="{name}"><div>{above}<{tag}>{_t(title)}</{tag}>{sub}</div>{aside}</div>'
+    )
 
 
 def family(title: str) -> str:
@@ -152,16 +229,15 @@ def stats(items: list[tuple[str, str, str]]) -> str:
     return _one_line(f'<div class="as-stats">{cells}</div>')
 
 
-def closing(lines: list[str]) -> str:
-    body = "".join(f"<p>{_t(line)}</p>" for line in lines if line)
+def closing(left: str, right: str) -> str:
     return _one_line(
-        '<footer class="ar-close"><div class="mark"><i></i>Asset Screener'
-        f'</div><div class="said">{body}</div></footer>'
+        f'<footer class="as-close"><span>{_t(left)}</span><span>{_t(right)}</span></footer>'
     )
 
 
-def empty(text: str) -> str:
-    return f'<div class="ar-empty">{_t(text)}</div>'
+def empty(text: str, title: str = "") -> str:
+    lead = f"<b>{_t(title)}</b>" if title else ""
+    return f'<div class="as-empty">{lead}{_t(text)}</div>'
 
 
 # ---------------------------------------------------------------- ranking
@@ -335,7 +411,7 @@ def profile_table(rows: list[dict]) -> str:
     return _one_line(
         _WRAP + '<table class="as-table as-profile"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col" class="num">Value</th>'
-        '<th scope="col">In the universe</th>'
+        '<th scope="col">Among all companies</th>'
         '<th scope="col">In its sector</th></tr></thead>'
         f'<tbody>{"".join(body)}</tbody></table></div>'
     )

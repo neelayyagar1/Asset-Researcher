@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1209 tests, no network, about two minutes. Every fix below was
+1257 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -868,9 +868,10 @@ everyone is offered the same ingredients and everyone leaves with
 something different.
 
 It lives in this repository as its own package (`asset_screener/`) and
-its own app (`screener_app.py`), on Asset Researcher's SEC engine and in
-its shell. It is on the branch `asset-screener` and has **not** been
-pushed: `main` deploys the live site the PM has the link to.
+its own app (`screener_app.py`), on Asset Researcher's SEC engine, with
+its own look. It is on the branch `asset-screener`, which is pushed to
+GitHub. It is **not** merged: `main` deploys the live site the PM has
+the link to.
 
 ## What it is, in one paragraph
 
@@ -888,76 +889,129 @@ to check; the numbers are still plain arithmetic on the filings.
 ("Recipe" was the working name. The app says "screen" everywhere now;
 the code still says `Recipe`.)
 
-## What changed after your first read
+## How it is laid out
 
-- **Home.** The app opens on a first page like Asset Researcher's:
-  three ways in, your saved screens, then the examples. It used to open
-  on a preset already ranked, which is why "Ranking: Quality
-  compounder" made no sense.
-- **Building a screen.** One search box for criteria plus "Browse all",
-  which lists every criterion by family. Weights sit in one plain list.
-  A new screen starts empty; the examples are on Home.
-- **How scores combine.** Three choices: weighted average (default),
-  geometric mean (a weak criterion costs more), or weakest criterion
-  (a company is only as good as its worst mark).
-- **Saved screens** are files in `data/screener/screens/`, which git
-  ignores. They are shared by everyone using one copy of the app, which
-  is right for one desk and would need accounts for more.
-- **Company.** Strong marks are green, weak ones red, with the five
-  strongest and weakest listed at the top and an option to sort by
-  strength. Criteria with no better direction are never coloured.
-- **Portfolio.** You say whether the numbers are weights, dollar values
-  or share counts; share counts are multiplied by price. A holding can
-  be opened as a company. The chart is full width under the table.
-- **Describe a criterion.** A sentence becomes a formula, checked by
-  the same parser as a typed one and added only when the reader presses
-  Add. It needs `ANTHROPIC_API_KEY`. I could not try it against the
-  real model here: the key in `.env` was refused (401, invalid key) on
-  2026-12-22. It is tested with a stand-in model.
-- **Data** is now one short table of sources, with the audit and the
-  limits folded away.
-- A bug this found: editing a screen and then opening another view
-  threw the edits away. Fixed, with a test.
+Three places in the top bar, a company search, and a Data link.
 
-## The front-end review (2026-12-22)
+- **Screens.** Where it opens. The examples, your saved screens, and
+  New screen.
+- **A screen** (opened from Screens, not a tab). One page. Left: who is
+  compared (everyone or own sector), the criteria with a weight slider
+  and direction each, and how they combine. Right: the ranking. It
+  re-ranks as you drag, and rows slide to their new place with the
+  number of places moved. Cells are tinted green or red by standing.
+  Click a row for what drives its score; from there, the full company
+  page. Under the ranking: score spread, sectors in the top quarter,
+  two criteria against each other, and criteria that overlap.
+- **A company** (opened from a ranking, the search, or a holding). Its
+  rank on the open screen, eight group scores, five strongest and five
+  weakest, then every criterion and the filed financials.
+- **Portfolio.** Paste holdings, or try the sample. Ranked on the open
+  screen.
+- **Criteria.** The library, with formulas and coverage. New criterion
+  is a button here: describe it, write a formula, or upload a column.
+- **Data.** Sources and dates. The audit and the limits are folded.
 
-Two independent reviews of the running app, one of the design and one
-measuring it. Before: 23/40 on usability heuristics, 13/20 on the
-technical audit. What changed:
+"Home", "Library" and "Your criteria" are gone as names. Home was a
+page about the app; the first page is now the thing you do.
 
-- **One heading system.** Section headings were rendering in the
-  research note's serif, heavier and larger than the page title above
-  them. Every heading is now the shell's display face in two sizes,
-  each page has one title, and the small capital label above each
-  heading is gone ("Screen" was on the page four times).
-- **One button style.** A button with a tooltip was falling out of the
-  shell's rule, so Save and Download were rounded and grey beside two
-  square buttons. One secondary, one primary, one focus ring.
-- **Standings are numbers too.** Company prints the 0-100 standing
-  beside each mark; only the tick is coloured, not the whole line. The
-  ranking table's meters take the same green and red.
-- **The scatter** is full width, with tick values, and names the ten
-  companies it marks.
-- **Browse all** has a search box and a Cancel.
-- **Portfolio** has a "Score holdings" button. Before, the only way to
-  submit was a key combination.
-- **Speed.** The ranking was rescored on every click. It is now kept
-  until the screen changes.
-- **Keyboard.** Wide tables can be scrolled from the keyboard.
-- **A real bug.** On a local run, the first "Draft a formula" loaded
-  `.env`, which also holds the passphrase, so the gate appeared
-  mid-session and the criterion was never added. Fixed, with a test.
+## The look, and its rules
 
-- **The builder, simplified.** The criteria were listed twice, as chips
-  in the search box and again as rows. Now the search box only adds,
-  each row has its own Remove, the share column appears only when the
-  weights do not add to 100, and the scoring choices sit in one row.
+The Screener no longer wears Asset Researcher's shell. It is white,
+black and one blue, set in Inter with Space Grotesk for titles.
 
-Left alone, on purpose: the Home headline ("Every criterion, weighted
-your way.") reads as a slogan and PRODUCT.md says no slogans, but it is
-your line. Touch targets are under 44px on a phone; this is a desktop
-tool. The page has no `main` landmark because Streamlit owns that
-element. Seven buttons on Home are all named "Open".
+I went through Refero for this. The base is the Clutch reference you
+picked ("Gallery"). Control sizes and the number style follow Quartr,
+the motion timings and the one floating shadow follow Vercel, and the
+blue rule on the selected row follows Attio. Dark mode and the Ledger
+variant are removed, as you asked.
+
+The rules, which `tests/test_screener_ui.py` enforces:
+
+- Five text sizes: 11, 13, 16, 24, 40. Nothing between.
+- Two type families. Figures are tabular with a slashed zero.
+- Every colour is declared once. Blue marks what is selected or can be
+  followed; it is never a button. The main button is black.
+- Green and red mean better and worse than the group, nothing else.
+- Lines separate things. No cards. A shadow only under a menu.
+- Corners are 6px on buttons, 4px on fields.
+- Colour and fill may animate. Layout does not move, except rows
+  changing rank.
+
+How the ranking page works: it is a small web component
+(`asset_screener/ui/workspace/`) that scores in the browser, so a
+slider does not wait on the server. `score.js` is a line-for-line copy
+of `scoring.py`, and a test runs both on 40 made-up screens and fails
+if any rank, score or exclusion differs. I also ran both on the real
+500 companies: 16 screens, 5,378 rows, identical.
+
+It is a desktop tool. On a phone it stacks and works, but nobody
+should judge it there.
+
+## What the overnight checks found (23 December 2026)
+
+Two independent reviews, one of the numbers and one of the new pages.
+Everything below is fixed and has a test unless it says otherwise.
+
+**Numbers**
+
+- **Stock splits.** A 10-K restates only two prior years after a
+  split, so older years stayed on the old share count. 83 companies.
+  ServiceNow's share count "grew 39% a year"; Nvidia's five-year EPS
+  growth read 23% and is 95%. Counts and per-share figures are now put
+  on one basis.
+- **Share counts filed in millions.** 17 companies. McDonald's count
+  "fell 94% a year".
+- **A sliver read as revenue.** Norwegian Cruise Line's 2020 revenue
+  read as $173,000, so five-year growth was 793% a year. Now 50%.
+- **Growth of exactly 0.0%** where one fiscal year was compared with
+  itself (Ferguson). Now blank.
+- **ROE on almost no equity.** HP read 2,680%. Blank when equity is
+  negative at either end or under 5% of assets.
+- **Inventory and payables days** no longer apply to utilities and
+  energy. CenterPoint read 220,000 days.
+- **Acquisition share of spending** could go negative (Nordson
+  -1,928%). Now between 0 and 1.
+- **Officer departures** counted an amended 8-K twice. 44 companies.
+- **Pasted holdings.** "AAPL 1,000" was read as 1 share. Shorts are
+  named and left out. "BRK B" is read as BRK-B.
+- 401 figures changed in all.
+
+**Pages**
+
+- **The data floor was 0.67, not two thirds.** Three equal weights
+  dropped every company missing one of them. On one such screen 168
+  were ranked where 497 should be.
+- An edit made just before leaving the screen was lost.
+- Enter on a button could jump to a company page. Enter twice added a
+  criterion twice.
+- A saved screen did not show in the screen menu until reload.
+- No way back to an unsaved screen from Portfolio or Screens.
+- A broken screen file crashed the page. The same file could not be
+  opened twice.
+- The CSV export now neutralises cells a spreadsheet would run as
+  formulas.
+
+**Checked and correct:** percentile and z-score maths, the three ways
+of combining, Beneish, Altman, return and volatility windows. The
+browser ranking matches Python on the real data: 28 screens, 9,060
+rows, no differences.
+
+**Left as it is, and you may be asked**
+
+- **Return on capital ignores operating leases**, so retailers read
+  high (TJX 106%). Fixing it needs a new line from the filings and a
+  rebuild of the data. Said on the Data page.
+- **Some lines are filed once a year** (interest paid, buybacks at
+  some companies). A ratio using one compares last year with the
+  latest twelve months. Said on the Data page.
+- **Company names** come from the SEC in capitals. Most now read
+  properly; a few do not ("Kla Corp", "Eog Resources").
+- **Sectors** are from SEC industry codes, not GICS. Tapestry shows as
+  Materials.
+- **Draft a formula** still fails: the Anthropic key in `.env` is
+  refused (401). It needs a new key from you.
+- **Delete** on a saved screen does not ask first.
 
 ## Running it
 
@@ -1266,7 +1320,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 336 tests on the screen, no network, in the main suite. The
+- 384 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

@@ -53,7 +53,9 @@ def score(x: float | None, method: str = "percentile") -> str:
         return MISSING
     if method == "zscore":
         return f"{x:+.2f}"
-    return f"{x:.0f}"
+    # One decimal, as the ranking shows it: 343 companies do not fit
+    # into 100 whole numbers without a column of ties.
+    return f"{x:.1f}"
 
 
 def share(x: float | None) -> str:
@@ -77,3 +79,20 @@ def to_filter_value(typed: float, unit: str) -> float:
     if unit == "usd":
         return typed * 1e9
     return typed
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+           "Oct", "Nov", "Dec")
+
+
+def day(iso: str | None) -> str:
+    """An ISO date as a reader writes one: 22 Dec 2026. Empty if it is
+    not a date, so a missing stamp prints nothing rather than nonsense."""
+    text = str(iso or "")[:10]
+    parts = text.split("-")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return ""
+    year, month, date = (int(p) for p in parts)
+    if not (1 <= month <= 12 and 1 <= date <= 31):
+        return ""
+    return f"{date} {_MONTHS[month - 1]} {year}"
