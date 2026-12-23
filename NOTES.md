@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1289 tests, no network, about two minutes. Every fix below was
+1300 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -903,18 +903,15 @@ Three places in the top bar, a company search, and a Data link.
   tinted green or red by standing. Click a row for what drives its
   score; from there, the full company page.
 - **Analysis** (a tab of the screen). A black band of four figures,
-  then eight sections. Each asks one question and answers it in its
-  heading, written from the numbers: how far apart the scores are,
-  what moves the ranking, sector mix of the top quarter, what the top
-  quarter looks like, two criteria against each other, criteria that
-  repeat, what your weights changed, who is left out. It redraws as
-  you drag a weight. One finding from it sits under the screen's
-  summary as a link.
+  then three chapters: does it hold up, what is already in the price,
+  where to look next. Each section answers one question with named
+  companies and filed figures, and every company opens when clicked.
+  It redraws as you drag a weight. See "The third pass" below.
 - **A company** (opened from a ranking, the search, or a holding). Its
   rank on the open screen, eight group scores, five strongest and five
   weakest, then every criterion and the filed financials. Each
-  criterion shows a coloured mark for its standing among all companies
-  and a plain bar for how far it sits above or below the middle of its
+  criterion shows the share of all companies it beats, with an arrow
+  for which way is better, and a plain bar for the share of its own
   sector. "Compare with" sets up to three companies beside it.
 - **Portfolio.** Laid out like a screen: on the left, the screen to
   read the holdings on and the holdings themselves; on the right, the
@@ -987,6 +984,84 @@ What you asked for after the first review, and what changed.
   its last line at the foot. That last line had never shown: the rule
   that hides the host's footer was hiding ours too.
 - Checked at 375, 1068 and 1512 pixels wide. Nothing scrolls sideways.
+
+## The third pass: an Analysis tab that says something (23 December 2026)
+
+You said the first Analysis tab was "trust me": charts that restated
+the screen. It was rebuilt around one rule. Every section must end in
+named companies or a number that could have come out the other way.
+
+**What it shows now**
+
+- **Has it worked?** The screen is run again on what had been filed a
+  year ago, at that day's prices, and each company's price followed to
+  today. Four quarters of the old ranking, the list, and every company
+  as a dot. On Quality compounder the top quarter made +6.8% and the
+  list +10.9%. The page says so.
+- **Who has moved on it?** Rank a year ago against rank now. A name
+  that climbed while its price lagged the typical company is marked.
+- **Which names survive a change of weights?** Every weight is moved at
+  random between half and double, 300 times. 11 of Quality compounder's
+  top 25 stay in every time. Your equal-weights comparison sits here.
+- **What does the price expect of them?** The growth the price needs
+  (the reverse discounted cash flow the Researcher uses) against the
+  growth delivered, for the top names.
+- **Same sector, same score, different price.** Pairs the screen cannot
+  tell apart and the market can.
+- **Who is betting against the top names?** Short sellers, insiders,
+  the share price and the accounts, each read off a library criterion
+  at a stated threshold. Also: bottom-quarter names insiders are buying.
+- **Who is one criterion away?** Names outside the top 25 that would be
+  in it without their single weakest criterion.
+- **What the research notes found.** Where Asset Researcher has a note
+  on a ranked company, the note's own finding is quoted beside the
+  rank. Five of the six sample notes are companies in the screen.
+- **Who is left out**, as before.
+
+Gone: the score histogram, "what moves the ranking", the sector mix,
+the top-quarter profile and the criteria matrix.
+
+**What the year-ago test is not.** One year is one draw. The companies
+are today's 500, so one that was bought or dropped is not counted
+against the screen (survivorship). Price change only, no dividends.
+Momentum, 12-month return, short interest and insider criteria have no
+figure a year ago, because prices start in December 2024 and short
+interest has no history; a screen using them is run without them and
+the page names which. Your own formula criteria have none either.
+
+**How the past is kept honest** (`asset_screener/history.py`):
+
+- Only facts filed by the day are read, and only insider trades
+  reported by it.
+- A stored price is already divided for later splits; the share count
+  filed back then is not. The split is undone in the price. Without
+  this KLA, Netflix and ServiceNow were a tenth or a fifth of their
+  size a year ago. Eleven companies needed it.
+- Seventeen companies have a filed share count known to miss a share
+  class (Visa, Berkshire). Today the provider's market value stands in.
+  A year ago there is none, so their valuation figures are left blank.
+- The year-ago panel takes 23 seconds to build. It is kept on disk
+  beside the data and rebuilt only when the data or the formulas change.
+
+**The two bugs you reported**
+
+- "Add a criterion" did not reopen after the first add. Adding leaves
+  the box focused, so a second click was not a focus. A click opens it
+  now.
+- "27" and "47" on the company page are the share of companies it
+  beats. They now read "27%", the columns are titled "Share of all
+  companies it beats" and "Share of its sector it beats", each
+  criterion carries an arrow for which way is better, and the key says
+  why some are plain: green is the top third, red the bottom third.
+
+**To look at.** Moderna's price rises 177% in one day (18 August 2026)
+in the provider's data, and its market value agrees with the provider's
+own. I could not confirm it against a second source.
+
+Research behind the choice of sections: FactSet Alpha Testing and
+Portfolio123 (quantile returns, rank correlation), AQR's "Quality Minus
+Junk" (the price of quality), Mauboussin (expectations in the price),
+Sloan and Beneish (accruals), Cohen, Malloy and Pomorski (insiders).
 
 ## What the overnight checks found (23 December 2026)
 
@@ -1389,7 +1464,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 416 tests on the screen, no network, in the main suite. The
+- 427 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
@@ -1453,7 +1528,8 @@ Not verified, and worth knowing before you say otherwise:
 - **The gate is duplicated.** `asset_screener/gate.py` is a clean copy
   of the logic inside `app.py`. Moving Asset Researcher onto it is a
   small change I left alone because `app.py` is live.
-- **Not built:** a backtest, alerts on change, buyback timing (needs
+- **Not built:** a backtest longer than one year (needs more price
+  history than the free tier gives), alerts on change, buyback timing (needs
   more than two years of prices), filing-text criteria (risk-factor
   changes), sector-specific criteria for banks and REITs, and the
   narrative-divergence score that would join the two products.

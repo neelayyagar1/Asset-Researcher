@@ -19,6 +19,8 @@ import streamlit as st
 
 from asset_screener import audit
 from asset_screener import gate as gate_module
+from asset_screener import history
+from asset_screener import notes as notes_module
 from asset_screener import saved
 from asset_screener.concepts import load_concepts
 from asset_screener.describe import MAX_PER_SESSION, DescribeError, draft, system_prompt
@@ -138,9 +140,45 @@ def _load(path: str, version: str):
         }
         meta["facts"] = f"{store.fact_count():,}"
         meta["audit"] = audit.compare(panel.values, store.reference_metrics())
+        then = _year_ago(store, panel, path, version)
     finally:
         store.close()
-    return panel, meta
+    return panel, meta, then
+
+
+def _year_ago(store: Store, panel, path: str, version: str) -> dict | None:
+    """The screen as it stood a year ago (asset_screener/history.py).
+
+    It costs as long again as the panel to work out, so it is kept on
+    disk beside the store, under a name made from everything it depends
+    on: the data's build stamps and the files that turn filings into
+    figures. Change any of them and the name changes with it."""
+    import hashlib
+
+    stamp = hashlib.sha256(version.encode("utf-8"))
+    package = ROOT / "asset_screener"
+    for source in sorted([*package.glob("*.py"), *(package / "config").glob("*.yaml")]):
+        stamp.update(source.read_bytes())
+    kept = Path(path).parent / "cache" / f"year-ago-{stamp.hexdigest()[:20]}.json"
+    if kept.exists():
+        try:
+            return json.loads(kept.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    then = history.year_ago(store, load_library(), panel)
+    try:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        for old in kept.parent.glob("year-ago-*.json"):
+            old.unlink()
+        kept.write_text(json.dumps(then), encoding="utf-8")
+    except OSError:
+        pass   # a disk that cannot be written to costs the next start, nothing else
+    return then
+
+
+@st.cache_resource(show_spinner=False)
+def _research_notes(tickers: tuple[str, ...]) -> dict[str, dict]:
+    return notes_module.research_notes(set(tickers), st)
 
 
 @st.cache_data(show_spinner=False)
@@ -162,7 +200,8 @@ if not DB_PATH.exists():
 # They are told so, in the middle of the page, and it clears when done.
 _waiting = st.empty()
 _waiting.markdown(ui.loading(), unsafe_allow_html=True)
-BASE, META = _load(str(DB_PATH), _data_version(str(DB_PATH)))
+BASE, META, THEN = _load(str(DB_PATH), _data_version(str(DB_PATH)))
+NOTES = _research_notes(tuple(BASE.tickers()))
 _waiting.empty()
 if not BASE.companies:
     write(ui.status(
@@ -662,7 +701,8 @@ def _panel_payload() -> tuple[str, dict]:
     version = f"{id(BASE)}:{PANEL.revision}"
     held = st.session_state.get("_ws_payload")
     if not held or held[0] != version:
-        held = (version, workspace.payload(PANEL))
+        held = (version, workspace.payload(
+            PANEL, then=THEN, notes=NOTES, researcher=RESEARCHER_URL))
         st.session_state["_ws_payload"] = held
     return held
 
@@ -722,6 +762,7 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
             "universe": None if skipped else standing(values, ticker, higher),
             "sector": None if skipped else standing(values, ticker, higher, peers),
             "neutral": criterion.better == "neutral",
+            "better": criterion.better,
             "not_applicable": skipped,
         })
     return rows
@@ -729,10 +770,12 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
 
 MAX_COMPARED = 3
 _PROFILE_KEY = (
-    "The mark is where the company stands among all companies, 0 to 100, "
-    "further right being better: green is the top third, red the bottom "
-    "third. The bar beside it shows how far the company sits ahead of or "
-    "behind the middle of its own sector."
+    "Each percentage is the share of companies this one beats on that line. "
+    "The arrow says which way is better, so a low P/E beats a high one: 27% "
+    "means it beats 27% of companies and trails the rest. Green is the top "
+    "third, red is the bottom third, and the middle third is left plain. "
+    "The last column asks the same of its own sector only, as a bar out "
+    "from the sector's middle: right is ahead, left is behind."
 )
 
 
@@ -853,8 +896,9 @@ def view_company() -> None:
         if rows:
             averages.append((family, sum(held) / len(held) if held else None))
     write(ui.head("Where it stands",
-                  note="Average standing among all companies on each group of "
-                       "criteria, 0 to 100. Higher is better."))
+                  note="The share of all companies it beats, averaged over each "
+                       "group of criteria. Green is the top third, red the bottom "
+                       "third."))
     write(ui.families(averages))
 
     placed_rows.sort(key=lambda r: -r["universe"])

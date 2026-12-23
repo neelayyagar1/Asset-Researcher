@@ -149,7 +149,8 @@ def sample(text: str) -> str:
 
 
 def families(rows: list[tuple[str, float | None]]) -> str:
-    """One bar per family: the company's average standing, 0 to 100."""
+    """One bar per family: the share of companies it beats, averaged
+    over the family's criteria."""
     cells = []
     for name, at in rows:
         if at is None:
@@ -160,7 +161,7 @@ def families(rows: list[tuple[str, float | None]]) -> str:
             continue
         kind = charts.tone(at)
         cells.append(
-            f'<div><span>{_t(name)}</span><b class="{kind}">{at:.0f}</b>'
+            f'<div><span>{_t(name)}</span><b class="{kind}">{at:.0f}%</b>'
             f'<i><u class="{kind}" style="width:{min(max(at, 0.0), 100.0):.0f}%"></u></i></div>'
         )
     return _one_line(f'<div class="as-families">{"".join(cells)}</div>')
@@ -178,7 +179,7 @@ def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) ->
     """Where a company is furthest from the middle, both ways."""
     def column(title: str, kind: str, items: list[tuple[str, float]]) -> str:
         rows = "".join(
-            f'<li><span>{_t(label)}</span><b class="{kind}">{at:.0f}</b></li>'
+            f'<li><span>{_t(label)}</span><b class="{kind}">beats {at:.0f}%</b></li>'
             for label, at in items
         ) or '<li class="quiet">Nothing in this third</li>'
         return (
@@ -394,7 +395,7 @@ def _standing(position: float | None, toned: bool) -> str:
     if position is None:
         return mark
     kind = charts.tone(position) if toned else ""
-    return f'{mark}<span class="as-at {kind}">{position:.0f}</span>'
+    return f'{mark}<span class="as-at {kind}">{position:.0f}%</span>'
 
 
 def _versus(position: float | None) -> str:
@@ -412,10 +413,19 @@ def _versus(position: float | None) -> str:
     side = "ahead of" if at > 50 else "behind" if at < 50 else "level with"
     left, width = (50.0, at - 50.0) if at >= 50 else (at, 50.0 - at)
     return (
-        f'<span class="as-vs" role="img" aria-label="{at:.0f} out of 100 in its '
+        f'<span class="as-vs" role="img" aria-label="Beats {at:.0f}% of its '
         f'sector, {side} the middle"><i style="left:{left:.1f}%;width:{width:.1f}%">'
-        f'</i></span><span class="as-at">{at:.0f}</span>'
+        f'</i></span><span class="as-at">{at:.0f}%</span>'
     )
+
+
+# Which way is better, said beside the name: a 2.9% earnings yield that
+# beats only 27% of companies reads as a mistake until the reader knows
+# that a higher yield is the better one.
+_WAY = {
+    "higher": ' <span class="as-way" title="Higher is better">\u2191<span class="as-hide"> higher is better</span></span>',
+    "lower": ' <span class="as-way" title="Lower is better">\u2193<span class="as-hide"> lower is better</span></span>',
+}
 
 
 def profile_table(rows: list[dict]) -> str:
@@ -442,7 +452,9 @@ def profile_table(rows: list[dict]) -> str:
                 "of company</td></tr>"
             )
             continue
-        tag = ' <span class="quiet">(position only)</span>' if r["neutral"] else ""
+        tag = _WAY.get(r.get("better", ""), "")
+        if r["neutral"]:
+            tag += ' <span class="quiet">(position only)</span>'
         if r.get("yearly"):
             tag += ' <span class="quiet">(last fiscal year)</span>'
         body.append(
@@ -454,8 +466,8 @@ def profile_table(rows: list[dict]) -> str:
     return _one_line(
         _WRAP + '<table class="as-table as-profile"><thead><tr>'
         '<th scope="col">Criterion</th><th scope="col" class="num">Value</th>'
-        '<th scope="col">Among all companies</th>'
-        '<th scope="col">Against its sector</th></tr></thead>'
+        '<th scope="col">Share of all companies it beats</th>'
+        '<th scope="col">Share of its sector it beats</th></tr></thead>'
         f'<tbody>{"".join(body)}</tbody></table></div>'
     )
 

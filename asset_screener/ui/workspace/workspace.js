@@ -329,10 +329,10 @@
           : (S.combine === "weakest" && part === low ? "weakest" : "");
         return '<div class="drv" data-c="' + esc(p.criterion) + '"><div class="a"><span>' + esc(D.crit[ci].label) + "</span><b>" +
           (v == null ? (ctx.na[ci][r.i] ? "n/a" : "\u2014") : fmt(v, D.crit[ci].unit)) + "</b></div>" +
-          '<div class="b"><span>' + (part == null ? "\u2014" : S.method === "zscore" ? scoreText(part) : part.toFixed(0)) + '</span><span class="bar"><u style="width:' + (at == null ? 0 : at) +
+          '<div class="b"><span>' + (part == null ? "\u2014" : S.method === "zscore" ? scoreText(part) : part.toFixed(0) + "%") + '</span><span class="bar"><u style="width:' + (at == null ? 0 : at) +
           "%;--tone:var(--" + ((at == null ? 0 : at) >= 50 ? "good" : "bad") + ')"></u></span><span>' + right + "</span></div></div>"; }).join("") +
-      '<p class="note">' + (S.method === "zscore" ? "The number beside each bar is how far the company sits from the average of " : "The number beside each bar is where the company stands among ") +
-      (S.within_sector ? "its sector" : "all companies") + (S.method === "zscore" ? ", in standard deviations." : ", 0 to 100.") + " The tick marks the middle.</p>" + open;
+      '<p class="note">' + (S.method === "zscore" ? "The number beside each bar is how far the company sits from the average of " : "The percentage beside each bar is the share of ") +
+      (S.within_sector ? "its sector" : "all companies") + (S.method === "zscore" ? ", in standard deviations." : " it beats on that criterion, whichever way is better.") + " The tick marks the middle.</p>" + open;
   }
   function select(t, scroll) {
     sel = t; for (var k in trs) trs[k].className = k === t ? "sel" : "";
@@ -341,7 +341,7 @@
     if (tab === "an") drawAnalysis();
   }
   function drawAnalysis() {
-    AnalysisView.draw($("#an"), an, { D: D, S: S, res: res, sel: sel, pos: pos, scoreText: scoreText });
+    AnalysisView.draw($("#an"), an, { D: D, S: S, res: res, sel: sel, pos: pos, scoreText: scoreText, fmt: fmt });
   }
   function show(name) { tab = name; if (name === "out") select(null); drawTab(true, !same(S, base)); $("#scroll").scrollTop = 0; }
   function highlight(id) {
@@ -423,6 +423,9 @@
     var el = document.querySelector('.crit[data-c="' + id + '"]'); if (el) el.scrollIntoView({ block: "nearest" });
   }
   $("#add").addEventListener("focus", addMenu); $("#add").addEventListener("input", addMenu);
+  /* Adding from the list leaves the box focused, so a second click on it
+     is not a focus. The click itself has to open the list. */
+  $("#add").addEventListener("click", function () { if (!$("#add-menu").classList.contains("open")) addMenu(); });
   $("#add").addEventListener("keydown", function (e) {
     var items = [].slice.call(document.querySelectorAll("#add-menu button")), at = items.findIndex(function (b) { return b.classList.contains("on"); });
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -464,18 +467,11 @@
     } else if (who) select(who.dataset.t === sel ? null : who.dataset.t);
     else if (to) show(to.dataset.tab);
   });
-  $("#an").addEventListener("change", function (e) {
-    if (e.target.id === "an-x") AnalysisView.axes(e.target.value, null);
-    else if (e.target.id === "an-y") AnalysisView.axes(null, e.target.value);
-    else return;
-    drawAnalysis();
-  });
   $("#an").addEventListener("mouseover", function (e) {
-    var dot = e.target.closest && e.target.closest("circle[data-t]"), tip = $("#tip");
+    var dot = e.target.closest && e.target.closest("circle[data-tip]"), tip = $("#tip");
     if (!dot) { tip.hidden = true; return; }
-    var r = res.rows.filter(function (x) { return x.t === dot.dataset.t; })[0]; if (!r) return;
-    var c = D.companies[r.i], box = dot.getBoundingClientRect();
-    tip.innerHTML = "<b>" + esc(c.t) + " \u00b7 " + esc(c.n) + "</b><span>Ranked " + r.rank + " of " + res.rows.length + ", score " + scoreText(r.score) + "</span>";
+    var box = dot.getBoundingClientRect();
+    tip.innerHTML = "<b>" + esc(dot.dataset.tip) + "</b><span>" + esc(dot.dataset.tip2 || "") + "</span>";
     tip.hidden = false;
     var wide = tip.offsetWidth, left = Math.min(window.innerWidth - wide - 8, Math.max(8, box.left + box.width / 2 - wide / 2));
     tip.style.left = left + "px"; tip.style.top = Math.max(8, box.top - tip.offsetHeight - 8) + "px";

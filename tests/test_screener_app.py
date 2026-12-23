@@ -409,7 +409,7 @@ def test_the_company_view_colours_and_orders_what_stands_out(store_path):
     assert not at.exception
     ordered = rendered_markup(at)
     assert ordered != markup
-    table = next(b for b in ordered.split('<div class="as-wrap"') if "Against its sector" in b)
+    table = next(b for b in ordered.split('<div class="as-wrap"') if "Share of its sector it beats" in b)
     if "as-strip good" in table and "as-strip bad" in table:
         assert table.index("as-strip good") < table.index("as-strip bad")
 
@@ -554,14 +554,14 @@ def test_companies_are_set_side_by_side(store_path):
     at = _open("Company")
     at.session_state["stock"] = "GROW"
     at = at.run()
-    assert "Against its sector" in page_text(at)
+    assert "Share of its sector it beats" in page_text(at)
     at.button(key="compare_near").click()
     at = at.run()
     assert not at.exception
     assert at.session_state["compare"] == ["STDY", "NEWB"] or \
         set(at.session_state["compare"]) <= {"STDY", "NEWB"}
     markup = rendered_markup(at)
-    assert "as-compare" in markup and "Against its sector" not in page_text(at)
+    assert "as-compare" in markup and "Share of its sector it beats" not in page_text(at)
     assert markup.count('class="num own"') >= 1
     # Peers picked for one company do not follow the reader to the next.
     at.session_state["stock"] = "FLAT"

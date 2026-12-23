@@ -20,6 +20,7 @@ figures count them differently and the screens say which is which.
 from __future__ import annotations
 
 import ast
+import math
 from collections import ChainMap
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -29,7 +30,7 @@ from asset_researcher.quant.valuation import (
 )
 from asset_screener.concepts import load_concepts
 from asset_screener.formula import FormulaError, Scope
-from asset_screener.fundamentals import Fundamentals, resolve
+from asset_screener.fundamentals import Fundamentals, _basis_changes, resolve
 from asset_screener.library import SCALARS, Criterion, Library
 from asset_screener.store import CompanyRow, FilingRow, Store
 
@@ -342,12 +343,35 @@ def _implied_growth(scope: Scope, statement_model: str) -> float | None:
         return None
 
 
+def later_splits(rows, concepts, as_of: str) -> float:
+    """New shares per old share, over every split first reported in a
+    filing after `as_of`. 1.0 where there was none."""
+    return math.prod(
+        factor for when, factor in _basis_changes(rows, concepts) if when > as_of
+    )
+
+
 def build_panel(
     store: Store,
     library: Library,
     as_of: str | None = None,
+    historical: bool = False,
+    distrust: frozenset[str] = frozenset(),
 ) -> Panel:
-    """Every library criterion for every company in the store."""
+    """Every library criterion for every company in the store.
+
+    `as_of` is the day the panel is read on: filings after it are not
+    seen. On its own it still reads the quotes the store holds, which is
+    right for today and for a test that pins today.
+
+    `historical` builds the panel as it stood on that day in the past:
+    prices stop there, the quote is that day's close, and so on down.
+    `distrust` then names the companies whose filed share count is known
+    not to cover the company; with no second figure to fall back on in
+    the past, their price is left unknown, and with it everything built
+    on their market value."""
+    if historical and not as_of:
+        raise ValueError("a historical panel needs the day it is as of")
     from asset_screener import market
     from asset_screener.insiders import insider_scalars
 
@@ -356,10 +380,27 @@ def build_panel(
     today = date.fromisoformat(as_of) if as_of else date.today()
     panel = Panel(as_of=today.isoformat())
     panel.companies = store.companies()
-    quotes = store.quotes()
-    references = store.reference_caps()
-    price_scalars = market.price_scalars(store, [c.ticker for c in panel.companies])
-    short_scalars = market.short_scalars(store, [c.ticker for c in panel.companies])
+    tickers = [c.ticker for c in panel.companies]
+    if historical:
+        # The screen as it stood on a past day. Nothing dated after it
+        # may be read: prices stop there, the quote is that day's close,
+        # and what has no history here - the provider's market value,
+        # short interest - is unknown, not borrowed from today.
+        priced = store.tickers_with_prices()
+        history = {
+            t: [bar for bar in store.prices(t) if bar[0] <= as_of]
+            for t in tickers if t in priced
+        }
+        history = {t: bars for t, bars in history.items() if bars}
+        quotes = {t: (bars[-1][1], bars[-1][0], "close") for t, bars in history.items()}
+        references: dict[str, float] = {}
+        price_scalars = market.analyse_prices(history) if history else {}
+        short_scalars: dict[str, dict] = {}
+    else:
+        quotes = store.quotes()
+        references = store.reference_caps()
+        price_scalars = market.price_scalars(store, tickers)
+        short_scalars = market.short_scalars(store, tickers)
     panel.loaded = {
         "quotes": bool(quotes),
         "reference": bool(references),
@@ -379,8 +420,13 @@ def build_panel(
         )
         scalars: dict[str, float | None] = {name: None for name in SCALARS}
         quote = quotes.get(company.ticker)
-        if quote is not None:
-            scalars["price"] = quote[0]
+        if quote is not None and not (historical and company.ticker in distrust):
+            # A stored close is restated for every split since; the share
+            # count filed by that day is not. Undo the splits that came
+            # after, so the price and the count are of the same share.
+            scalars["price"] = quote[0] * (
+                later_splits(store.facts(company.cik), concepts, as_of) if historical else 1.0
+            )
         scalars["reference_market_cap"] = references.get(company.ticker)
         scalars.update(_event_counts(
             store.filings(company.cik, as_of),
@@ -390,7 +436,8 @@ def build_panel(
         scalars.update(price_scalars.get(company.ticker, {}))
         scalars.update(short_scalars.get(company.ticker, {}))
         insiders = insider_scalars(
-            store, company.cik, today, dict(store.prices(company.ticker))
+            store, company.cik, today, dict(store.prices(company.ticker)),
+            as_of=as_of if historical else None,
         )
         if insiders:
             panel.loaded["insiders"] = True

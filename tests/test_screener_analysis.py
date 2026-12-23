@@ -1,22 +1,26 @@
 """The Analysis view's figures, held to the same sums done in Python.
 
-analysis.js works out everything the view draws - the spread of the
-scores, how much of it each criterion accounts for, the sector mix of
-the top quarter, criteria that rank alike, what the weights changed.
-Each is recomputed here from the Python ranking, by the plainest code
-that does it, over the same awkward panel the ranking itself is tested
-on. A chart is only as good as the number under it.
+analysis.js works out everything the view says - what the screen's top
+quarter of a year ago has made since, who has climbed, which names
+survive a change of weights, what the price expects, who is on the
+other side, who is one criterion away. Each is recomputed here from the
+Python ranking, by the plainest code that does it, over the same awkward
+panel the ranking itself is tested on. A sentence on the page is only as
+good as the number under it.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import math
+import random
 import statistics
 import subprocess
 
 import pytest
 
+from asset_screener.library import load_library
 from asset_screener.scoring import Pick, Recipe, percentile_ranks, score
 from asset_screener.ui import workspace
 from tests.test_screener_workspace import NODE, made_up_panel, screens
@@ -29,43 +33,106 @@ const Scoring = require(process.argv[2] + '/score.js');
 const Analysis = require(process.argv[2] + '/analysis.js');
 const job = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const ctx = Scoring.context(job.data);
-process.stdout.write(JSON.stringify(job.recipes.map(r => Analysis.build(ctx, r, Scoring.score(ctx, r)))));
+process.stdout.write(JSON.stringify({
+  constants: {runs: Analysis.RUNS, seed: Analysis.SEED, swing: Analysis.SWING, beneish: Analysis.BENEISH, tests: Analysis.TESTS},
+  built: job.recipes.map(r => Analysis.build(ctx, r, Scoring.score(ctx, r))),
+}));
 """
 
+# The criteria the analysis reads by name, whatever the screen ranks on.
+READ = (
+    "implied_growth", "expectations_gap", "ebit_yield", "short_interest",
+    "return_12m", "insider_net_buying", "insider_cluster", "accruals",
+    "receivables_vs_revenue", "beneish_m", "late_filings", "restatement_notices",
+)
 
-def analysed(panel, recipes, tmp_path) -> list[dict | None]:
+
+def panel_with_everything():
+    """The made-up panel, plus every criterion the analysis reads."""
+    panel = made_up_panel()
+    library = {c.id: c for c in load_library().criteria}
+    rng = random.Random(23)
+    for cid in READ:
+        values = {}
+        for row in panel.companies:
+            if rng.random() < 0.15:
+                values[row.ticker] = None
+            elif cid in ("late_filings", "restatement_notices"):
+                values[row.ticker] = float(rng.random() < 0.08)
+            elif cid == "insider_cluster":
+                values[row.ticker] = float(rng.choice([0, 0, 0, 1, 2, 3]))
+            elif cid == "beneish_m":
+                values[row.ticker] = rng.gauss(-2.4, 0.6)
+            elif cid == "ebit_yield":
+                values[row.ticker] = rng.gauss(0.06, 0.05)
+            else:
+                values[row.ticker] = rng.gauss(0.0, 0.2)
+        panel.values[cid] = values
+        panel.not_applicable[cid] = set()
+        panel.criteria[cid] = library[cid]
+    return panel
+
+
+def a_year_ago(panel) -> tuple[object, dict]:
+    """The same panel with every figure moved a little and a few gone,
+    and a price change for most companies."""
+    rng = random.Random(41)
+    then = copy.deepcopy(panel)
+    for cid, held in then.values.items():
+        for ticker, value in held.items():
+            if value is None:
+                continue
+            held[ticker] = None if rng.random() < 0.05 else value + rng.gauss(0, 0.15) * (abs(value) + 0.1)
+    returns = {
+        c.ticker: rng.gauss(0.08, 0.3) for c in panel.companies if rng.random() > 0.06
+    }
+    slice_ = {
+        "as_of": "2025-03-01", "end": "2026-03-01", "returns": returns,
+        "values": {cid: {t: v for t, v in held.items() if v is not None}
+                   for cid, held in then.values.items()},
+    }
+    return then, slice_
+
+
+def analysed(panel, recipes, tmp_path, then=None, notes=None) -> dict:
     job = tmp_path / "job.json"
     job.write_text(json.dumps({
-        "data": workspace.payload(panel),
+        "data": workspace.payload(panel, then=then, notes=notes),
         "recipes": [r.to_dict() for r in recipes],
     }))
     runner = tmp_path / "run.js"
     runner.write_text(RUNNER)
     done = subprocess.run(
         [NODE, str(runner), str(workspace.FOLDER), str(job)],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=180,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
 
+def ranked_or_none(panel, recipe):
+    try:
+        return score(panel, recipe)
+    except Exception:
+        return None
+
+
 @pytest.fixture(scope="module")
-def cases(tmp_path_factory):
-    panel = made_up_panel()
-    recipes = [r for r in screens(panel)]
-    seen = analysed(panel, recipes, tmp_path_factory.mktemp("analysis"))
-    out = []
-    for recipe, got in zip(recipes, seen):
-        try:
-            result = score(panel, recipe)
-        except Exception:
-            result = None
-        out.append((panel, recipe, result, got))
-    return out
+def world(tmp_path_factory):
+    panel = panel_with_everything()
+    then, slice_ = a_year_ago(panel)
+    recipes = list(screens(panel))
+    seen = analysed(panel, recipes, tmp_path_factory.mktemp("analysis"), then=slice_)
+    cases = [
+        (recipe, ranked_or_none(panel, recipe), ranked_or_none(then, recipe), got)
+        for recipe, got in zip(recipes, seen["built"])
+    ]
+    return {"panel": panel, "then": then, "slice": slice_, "cases": cases,
+            "constants": seen["constants"]}
 
 
-def ranked(cases):
-    return [c for c in cases if c[2] is not None and c[2].rows]
+def ranked(world):
+    return [c for c in world["cases"] if c[1] is not None and c[1].rows]
 
 
 def close(a, b, tolerance=1e-9):
@@ -78,137 +145,196 @@ def active(recipe):
     return [p for p in recipe.picks if p.weight > 0]
 
 
-def covariance(xs, ys):
-    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
-    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / len(xs)
+def top_count(n):
+    return 0 if n < 8 else min(25, max(3, math.floor(n / 4 + 0.5)))
 
 
-def test_a_screen_that_ranks_nothing_has_no_analysis(cases):
-    empty = [c for c in cases if c[2] is None or not c[2].rows]
-    for _, _, _, got in empty:
-        assert got is None
-    assert len(ranked(cases)) > 30, "the fixture stopped exercising anything"
+def mid_ranks(xs):
+    order = sorted(range(len(xs)), key=lambda i: xs[i])
+    out, i = [0.0] * len(xs), 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            out[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return out
 
 
-def test_the_spread_is_the_quartiles_and_the_gap_between_the_ends(cases):
-    for _, recipe, result, got in ranked(cases):
-        scores = sorted(row.score for row in result.rows)
-        n = len(scores)
-        assert got["spread"]["n"] == got["n"] == n
-        if n >= 2:
-            q1, mid, q3 = statistics.quantiles(scores, n=4, method="inclusive")
-            assert close(got["spread"]["q1"], q1)
-            assert close(got["spread"]["median"], mid)
-            assert close(got["spread"]["q3"], q3)
-        tenth = max(1, n // 10)
-        gap = sum(scores[-tenth:]) / tenth - sum(scores[:tenth]) / tenth
-        assert close(got["spread"]["gap"], gap)
-        assert sum(got["spread"]["bins"]) == n
-        assert close(got["spread"]["min"], scores[0]) and close(got["spread"]["max"], scores[-1])
+def spearman(xs, ys):
+    if len(xs) < 20:
+        return None
+    a, b = mid_ranks(xs), mid_ranks(ys)
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    sa = math.sqrt(sum((x - ma) ** 2 for x in a))
+    sb = math.sqrt(sum((y - mb) ** 2 for y in b))
+    if sa == 0 or sb == 0:
+        return None
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / (sa * sb)
 
 
-def test_influence_splits_a_weighted_average_into_its_criteria(cases):
-    """Weight times covariance with the score, as a share of the total.
-    For a weighted average over full data that is an exact split of the
-    variance, which the last assertion checks on a screen built for it."""
-    for _, recipe, result, got in ranked(cases):
-        picks = active(recipe)
-        total = sum(p.weight for p in picks)
-        raw = []
-        for pick in picks:
-            pairs = [(row.parts[pick.criterion], row.score) for row in result.rows
-                     if row.parts.get(pick.criterion) is not None]
-            c = covariance(*zip(*pairs)) if len(pairs) > 1 else 0.0
-            raw.append(max(0.0, (pick.weight if recipe.combine == "average" else 1.0) * c))
-        for pick, mine, theirs in zip(picks, raw, got["influence"]):
-            assert theirs["id"] == pick.criterion
-            assert close(theirs["weight"], pick.weight / total)
-            assert close(theirs["share"], mine / sum(raw) if sum(raw) > 0 else None, 1e-7)
+def combined(parts, weights, combine, skip=None):
+    """One company's score from its standings, as scoring.py combines them."""
+    held = [(w, p) for k, (w, p) in enumerate(zip(weights, parts)) if p is not None and k != skip]
+    if not held:
+        return None
+    covered = sum(w for w, _ in held)
+    if combine == "geometric":
+        return math.exp(sum(w * math.log(max(p, 0.5)) for w, p in held) / covered)
+    if combine == "weakest":
+        return min(p for _, p in held)
+    return sum(w * p for w, p in held) / covered
 
 
-def test_with_no_gaps_the_shares_are_exactly_the_variance(tmp_path):
-    panel = made_up_panel(seed=3)
+def test_a_screen_that_ranks_nothing_has_no_analysis(world):
+    for _, result, _, got in world["cases"]:
+        if result is None or not result.rows:
+            assert got is None
+    assert len(ranked(world)) > 30, "the fixture stopped exercising anything"
+
+
+def test_the_top_is_twenty_five_or_a_quarter_of_a_short_list(world):
+    for _, result, _, got in ranked(world):
+        assert got["top"] == top_count(len(result.rows))
+        assert got["n"] == len(result.rows)
+
+
+# ---------------------------------------------------------------- a year on
+
+def test_a_year_on_is_the_old_ranking_set_against_what_prices_did(world):
+    returns, seen = world["slice"]["returns"], 0
+    for recipe, result, old, got in ranked(world):
+        past = got["past"]
+        if not got["top"]:
+            assert past is None
+            continue
+        held = [r for r in (old.rows if old else []) if r.ticker in returns]
+        if old is None or len(old.rows) < 8 or len(held) < 8:
+            assert past["ok"] is False
+            continue
+        assert past["ok"] and past["n"] == len(held) and past["ranked"] == len(old.rows)
+        rets = [returns[r.ticker] for r in held]
+        size = len(held) // 4
+        groups = [rets[:size], rets[size:2 * size], rets[2 * size:3 * size], rets[3 * size:]]
+        for group, quarter in zip(groups, past["quarters"]):
+            assert quarter["n"] == len(group)
+            assert close(quarter["mean"], statistics.fmean(group))
+            assert close(quarter["median"], statistics.median(group))
+        assert close(past["all"]["mean"], statistics.fmean(rets))
+        assert close(past["all"]["median"], statistics.median(rets))
+        assert close(past["spread"], statistics.fmean(groups[0]) - statistics.fmean(groups[3]))
+        typical = statistics.median(rets)
+        assert (past["beat"], past["of"]) == (sum(1 for x in groups[0] if x > typical), size)
+        assert close(past["ic"], spearman([r.score for r in held], rets), 1e-7)
+        seen += 1
+    assert seen > 25
+
+
+def test_who_has_moved_is_rank_then_against_rank_now(world):
+    returns, seen = world["slice"]["returns"], 0
+    for recipe, result, old, got in ranked(world):
+        past = got["past"]
+        if not past or not past["ok"]:
+            continue
+        top = got["top"]
+        before = {r.ticker: r.rank for r in old.rows}
+        stayed = sum(1 for r in result.rows[:top] if before.get(r.ticker, 10 ** 9) <= top)
+        assert (past["stayed"], past["top"]) == (stayed, top)
+        edge = max(top, len(result.rows) // 4)
+        climbs = sorted(
+            (before[r.ticker] - r.rank for r in result.rows
+             if r.ticker in before and r.rank <= edge and before[r.ticker] > r.rank),
+            reverse=True,
+        )
+        assert [m["d"] for m in past["up"]] == climbs[:6]
+        old_edge = max(top, len(old.rows) // 4)
+        falls = sorted(
+            before[r.ticker] - r.rank for r in result.rows
+            if r.ticker in before and before[r.ticker] <= old_edge and before[r.ticker] < r.rank
+        )
+        assert [m["d"] for m in past["down"]] == falls[:6]
+        typical = statistics.median([returns[r.ticker] for r in old.rows if r.ticker in returns])
+        for m in past["up"]:
+            assert close(m["ret"], returns.get(m["t"]))
+            assert m["lag"] == (m["t"] in returns and returns[m["t"]] < typical)
+        seen += 1
+    assert seen > 25
+
+
+def test_a_criterion_with_no_figure_a_year_ago_is_named(tmp_path):
+    panel = panel_with_everything()
+    _, slice_ = a_year_ago(panel)
     ids = list(panel.criteria)
-    full = [t for t in (c.ticker for c in panel.companies)
-            if all(panel.values[i].get(t) is not None for i in (ids[0], ids[3], ids[5]))]
-    for cid in (ids[0], ids[3], ids[5]):
-        panel.values[cid] = {t: v for t, v in panel.values[cid].items() if t in full}
-    panel.companies = [c for c in panel.companies if c.ticker in full]
-    recipe = Recipe(picks=[Pick(ids[0], 50.0), Pick(ids[3], 30.0), Pick(ids[5], 20.0)])
-    got = analysed(panel, [recipe], tmp_path)[0]
-    result = score(panel, recipe)
-    scores = [row.score for row in result.rows]
-    variance = covariance(scores, scores)
-    for pick, theirs in zip(recipe.picks, got["influence"]):
-        part = [row.parts[pick.criterion] for row in result.rows]
-        assert close(theirs["share"], pick.weight / 100.0 * covariance(part, scores) / variance, 1e-7)
-    assert close(sum(x["share"] for x in got["influence"]), 1.0)
+    slice_["values"][ids[0]] = {}
+    recipe = Recipe(picks=[Pick(c, 10.0) for c in ids[:4]])
+    got = analysed(panel, [recipe], tmp_path, then=slice_)["built"][0]
+    assert [m["id"] for m in got["past"]["missing"]] == [ids[0]]
+    assert got["past"]["ok"], "three of four criteria is enough to rank on"
+    without = analysed(panel, [recipe], tmp_path)["built"][0]
+    assert without["past"] is None, "no year of prices, so nothing is claimed"
 
 
-def test_sectors_are_the_top_quarter_against_everyone_ranked(cases):
-    for panel, _, result, got in ranked(cases):
-        sector = {c.ticker: c.sector for c in panel.companies}
-        rows = result.rows
-        top = rows[: max(1, len(rows) // 4)]
-        assert got["quarter"] == len(top)
-        for entry in got["sectors"]:
-            everyone = sum(1 for r in rows if sector[r.ticker] == entry["name"])
-            leading = sum(1 for r in top if sector[r.ticker] == entry["name"])
-            assert (entry["nAll"], entry["nTop"]) == (everyone, leading)
-            assert close(entry["all"], everyone / len(rows))
-            assert close(entry["top"], leading / len(top))
-        assert close(sum(e["top"] for e in got["sectors"]), 1.0)
-        assert [e["top"] for e in got["sectors"]] == sorted(
-            (e["top"] for e in got["sectors"]), reverse=True)
+# ------------------------------------------------------- a change of weights
+
+def generator(seed):
+    """The generator in analysis.js, bit for bit."""
+    state = seed & 0xFFFFFFFF
+
+    def imul(a, b):
+        return (a * b) & 0xFFFFFFFF
+
+    def step():
+        nonlocal state
+        state = (state + 0x6D2B79F5) & 0xFFFFFFFF
+        t = state
+        t = imul(t ^ (t >> 15), t | 1)
+        t ^= (t + imul(t ^ (t >> 7), t | 61)) & 0xFFFFFFFF
+        return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+
+    return step
 
 
-def test_overlap_is_the_rank_correlation_of_two_criteria(cases):
-    checked = 0
-    for _, recipe, result, got in ranked(cases):
+def test_the_weights_are_moved_and_each_top_name_counted(world):
+    constants, seen = world["constants"], 0
+    runs, span = constants["runs"], math.log(constants["swing"])
+    for recipe, result, _, got in ranked(world):
+        robust, top = got["robust"], got["top"]
+        if not top:
+            assert robust is None
+            continue
         picks = active(recipe)
-        for a in range(len(picks)):
-            for b in range(a + 1, len(picks)):
-                both = [(r.parts[picks[a].criterion], r.parts[picks[b].criterion])
-                        for r in result.rows
-                        if r.parts.get(picks[a].criterion) is not None
-                        and r.parts.get(picks[b].criterion) is not None]
-                rho = None
-                if len(both) >= 20:
-                    xs = percentile_ranks(dict(enumerate(x for x, _ in both)))
-                    ys = percentile_ranks(dict(enumerate(y for _, y in both)))
-                    keys = sorted(xs)
-                    sx = math.sqrt(covariance([xs[k] for k in keys], [xs[k] for k in keys]))
-                    sy = math.sqrt(covariance([ys[k] for k in keys], [ys[k] for k in keys]))
-                    if sx and sy:
-                        rho = covariance([xs[k] for k in keys], [ys[k] for k in keys]) / (sx * sy)
-                assert close(got["overlap"]["m"][a][b], rho, 1e-7)
-                assert close(got["overlap"]["m"][b][a], rho, 1e-7)
-                checked += 1
-        assert all(p["rho"] >= 0.7 for p in got["overlap"]["close"])
-        assert got["headline"]["repeats"] == len(got["overlap"]["close"])
-    assert checked > 100
+        fixed = len(picks) < 2 or recipe.combine == "weakest"
+        assert robust["fixed"] == fixed and robust["n"] == top
+        assert [x["t"] for x in robust["names"]] == [r.ticker for r in result.rows[:top]]
+        if fixed:
+            assert all(x["stay"] == 1 for x in robust["names"])
+            assert robust["core"] == top and not robust["shaky"] and not robust["knocking"]
+            continue
+        rows = [(r.ticker, [r.parts.get(p.criterion) for p in picks]) for r in result.rows]
+        weights, count, draw = [p.weight for p in picks], {t: 0 for t, _ in rows}, generator(constants["seed"])
+        for _ in range(runs):
+            moved = [w * math.exp((draw() * 2 - 1) * span) for w in weights]
+            order = sorted(rows, key=lambda row: (-combined(row[1], moved, recipe.combine), row[0]))
+            for ticker, _ in order[:top]:
+                count[ticker] += 1
+        # Two scores a rounding error apart can swap between the two
+        # languages, so a count may differ by a run or two and no more.
+        for x in robust["names"]:
+            assert abs(x["stay"] * runs - count[x["t"]]) <= 2, (x, count[x["t"]])
+        assert abs(robust["core"] - sum(1 for r in result.rows[:top] if count[r.ticker] / runs >= 0.9)) <= 1
+        for x in robust["shaky"]:
+            assert x["stay"] < 0.5
+        for x in robust["knocking"]:
+            assert x["stay"] >= 0.5 and x["rank"] > top
+        seen += 1
+    assert seen > 15
 
 
-def test_a_criterion_against_itself_and_its_mirror(tmp_path):
-    panel = made_up_panel(seed=5)
-    ids = list(panel.criteria)
-    twin = "twin"
-    panel.values[twin] = dict(panel.values[ids[0]])
-    panel.not_applicable[twin] = set()
-    panel.criteria[twin] = panel.criteria[ids[0]]
-    same = Recipe(picks=[Pick(ids[0], 10.0, "higher"), Pick(twin, 10.0, "higher")], min_coverage=1.0)
-    opposite = Recipe(picks=[Pick(ids[0], 10.0, "higher"), Pick(twin, 10.0, "lower")], min_coverage=1.0)
-    one, two = analysed(panel, [same, opposite], tmp_path)
-    assert close(one["overlap"]["m"][0][1], 1.0)
-    assert len(one["overlap"]["close"]) == 1 and not one["overlap"]["against"]
-    assert close(two["overlap"]["m"][0][1], -1.0)
-    assert len(two["overlap"]["against"]) == 1 and not two["overlap"]["close"]
-
-
-def test_what_the_weights_changed_against_equal_weights(cases):
-    for _, _, result, got in ranked(cases):
+def test_what_the_weights_changed_against_equal_weights(world):
+    for _, result, _, got in ranked(world):
         rows = result.rows
-        size = min(25, len(rows))
+        size = got["top"] or min(25, len(rows))
         kept = sum(1 for r in rows if r.rank <= size and r.equal_weight_rank <= size)
         assert (got["equal"]["of"], got["equal"]["kept"]) == (size, kept)
         gains = sorted((r.equal_weight_rank - r.rank for r in rows), reverse=True)
@@ -216,8 +342,175 @@ def test_what_the_weights_changed_against_equal_weights(cases):
         assert [m["d"] for m in got["equal"]["down"]] == [d for d in reversed(gains) if d < 0][:5]
 
 
-def test_everyone_left_out_is_counted_once_under_a_reason(cases):
-    for panel, recipe, result, got in ranked(cases):
+# ------------------------------------------------------------------ the price
+
+def test_what_the_price_expects_is_two_library_criteria(world):
+    panel, seen = world["panel"], 0
+    need, gap = panel.values["implied_growth"], panel.values["expectations_gap"]
+
+    def both(rows):
+        return [r for r in rows if need.get(r.ticker) is not None and gap.get(r.ticker) is not None]
+
+    for recipe, result, _, got in ranked(world):
+        price, top = got["price"], got["top"]
+        mine = both(result.rows[:top])
+        if not top or not mine:
+            assert price is None
+            continue
+        everyone = both(result.rows)
+        assert (price["read"], price["under"]) == (len(mine), sum(1 for r in mine if gap[r.ticker] < 0))
+        assert (price["listRead"], price["listUnder"]) == (
+            len(everyone), sum(1 for r in everyone if gap[r.ticker] < 0))
+        for x in price["names"]:
+            assert close(x["need"], need[x["t"]]) and close(x["gap"], gap[x["t"]])
+            assert close(x["done"], need[x["t"]] - gap[x["t"]])
+        gaps = [x["gap"] for x in price["names"]]
+        assert gaps == sorted(gaps), "the most underpriced comes first"
+        assert price["inScreen"] == any(
+            p.criterion in ("implied_growth", "expectations_gap") for p in active(recipe))
+        seen += 1
+    assert seen > 25
+
+
+# -------------------------------------------------------------- the other side
+
+def flags(panel, places, tests, ticker):
+    out = []
+    for test in tests:
+        value = panel.values[test["id"]].get(ticker)
+        if value is None:
+            continue
+        place = places[test["id"]][ticker]
+        if "high" in test and not place >= test["high"]:
+            continue
+        if "low" in test and not place <= test["low"]:
+            continue
+        if "above" in test and not value > test["above"]:
+            continue
+        if "below" in test and not value < test["below"]:
+            continue
+        out.append(test["id"])
+    return out
+
+
+def test_the_other_side_is_each_test_read_off_the_panel(world):
+    panel, tests, seen = world["panel"], world["constants"]["tests"], 0
+    assert world["constants"]["beneish"] == -1.78
+    places = {
+        t["id"]: percentile_ranks({k: v for k, v in panel.values[t["id"]].items() if v is not None})
+        for t in tests
+    }
+    cluster = panel.values["insider_cluster"]
+    for recipe, result, _, got in ranked(world):
+        against, top = got["against"], got["top"]
+        if not top:
+            assert against is None
+            continue
+        mine = {r.ticker: flags(panel, places, tests, r.ticker) for r in result.rows[:top]}
+        mine = {t: f for t, f in mine.items() if f}
+        assert {x["t"]: [f["id"] for f in x["flags"]] for x in against["names"]} == mine
+        assert against["clear"] == top - len(mine)
+        listed = sum(1 for r in result.rows if flags(panel, places, tests, r.ticker))
+        assert (against["listFlagged"], against["list"]) == (listed, len(result.rows))
+        assert [x["t"] for x in against["buying"]] == [
+            r.ticker for r in result.rows[:top] if (cluster.get(r.ticker) or 0) >= 2]
+        bottom = result.rows[int(len(result.rows) * 0.75):]
+        buying = [r.ticker for r in bottom if (cluster.get(r.ticker) or 0) >= 2]
+        assert {x["t"] for x in against["contrary"]} <= set(buying)
+        assert len(against["contrary"]) == min(5, len(buying))
+        seen += 1
+    assert seen > 25
+
+
+# ---------------------------------------------------------- one criterion away
+
+def test_one_criterion_away_is_the_score_without_the_weakest(world):
+    seen = 0
+    for recipe, result, _, got in ranked(world):
+        flaw, top, picks = got["flaw"], got["top"], active(recipe)
+        if not top or len(picks) < 3:
+            assert flaw is None
+            continue
+        weak = -0.67 if recipe.method == "zscore" else 25
+        weights = [p.weight for p in picks]
+        scores = [r.score for r in result.rows]
+        expected = []
+        for r in result.rows[top:]:
+            parts = [r.parts.get(p.criterion) for p in picks]
+            have = [(part, k) for k, part in enumerate(parts) if part is not None]
+            if len(have) < 3:
+                continue
+            worst = min(have, key=lambda x: (x[0], x[1]))
+            if worst[0] > weak:
+                continue
+            again = combined(parts, weights, recipe.combine, skip=worst[1])
+            would = 1 + sum(1 for s in scores if s > again + 1e-12)
+            if would <= top:
+                expected.append((would, r.rank, r.ticker, picks[worst[1]].criterion))
+        expected.sort()
+        assert flaw["found"] == len(expected)
+        assert [(x["would"], x["rank"], x["t"], x["id"]) for x in flaw["names"]] == expected[:6]
+        seen += bool(expected)
+    assert seen > 5
+
+
+# --------------------------------------------------------------------- pairs
+
+def test_a_pair_is_one_sector_one_score_and_two_prices(world):
+    panel, seen = world["panel"], 0
+    yields = panel.values["ebit_yield"]
+    sector = {c.ticker: c.sector for c in panel.companies}
+    for recipe, result, _, got in ranked(world):
+        pairs = got["pairs"]
+        if len(result.rows) < 8:
+            assert pairs is None
+            continue
+        assert pairs["id"] == "ebit_yield"
+        near = 0.15 if recipe.method == "zscore" else 3
+        quarter = {r.ticker: r for r in result.rows[:math.ceil(len(result.rows) / 4)]}
+        used = set()
+        for pair in pairs["names"]:
+            cheap, dear = pair["cheap"], pair["dear"]
+            assert cheap["t"] in quarter and dear["t"] in quarter
+            assert sector[cheap["t"]] == sector[dear["t"]] == pair["sector"]
+            assert abs(quarter[cheap["t"]].score - quarter[dear["t"]].score) <= near + 1e-9
+            assert close(cheap["y"], yields[cheap["t"]]) and close(dear["y"], yields[dear["t"]])
+            assert cheap["y"] >= dear["y"] > 0 and close(pair["ratio"], cheap["y"] / dear["y"])
+            assert pair["ratio"] >= 1.5
+            assert not {cheap["t"], dear["t"]} & used, "a company is in one pair at most"
+            used |= {cheap["t"], dear["t"]}
+            seen += 1
+        ratios = [p["ratio"] for p in pairs["names"]]
+        assert ratios == sorted(ratios, reverse=True) and len(ratios) <= 5
+    assert seen > 10
+
+
+# --------------------------------------------------------------------- notes
+
+def test_a_note_is_quoted_as_written_beside_the_rank(tmp_path):
+    panel = panel_with_everything()
+    ids = list(panel.criteria)
+    recipe = Recipe(picks=[Pick(c, 10.0) for c in ids[:4]], sectors=["Technology", "Energy"])
+    result = score(panel, recipe)
+    inside, outside = result.rows[3].ticker, next(iter(result.excluded))
+    notes = {
+        inside: {"title": "A", "finding": "The margin is <b>not</b> what it looks.",
+                 "metric": "Price implies FCF growth", "value": "6.8%", "record": "12.5%"},
+        outside: {"title": "B", "finding": "Left out.", "metric": "", "value": "", "record": ""},
+    }
+    got = analysed(panel, [recipe], tmp_path, notes=notes)["built"][0]["notes"]
+    assert got["of"] == len(result.rows)
+    assert [(x["t"], x["rank"], x["finding"]) for x in got["names"]] == [
+        (inside, 4, "The margin is <b>not</b> what it looks."), (outside, None, "Left out."),
+    ]
+    assert analysed(panel, [recipe], tmp_path)["built"][0]["notes"] is None
+
+
+# ------------------------------------------------------------------ left out
+
+def test_everyone_left_out_is_counted_once_under_a_reason(world):
+    panel = world["panel"]
+    for recipe, result, _, got in ranked(world):
         assert got["left"]["total"] == len(result.excluded)
         assert sum(r["n"] for r in got["left"]["reasons"]) == len(result.excluded)
         pool = [c.ticker for c in panel.companies
@@ -235,40 +528,8 @@ def test_reasons_are_said_once_however_many_figures_they_carry(tmp_path):
     ids = list(panel.criteria)
     recipe = Recipe(picks=[Pick(c, 10.0) for c in ids[:6]], min_coverage=1.0,
                     sectors=["Technology", "Energy"])
-    got = analysed(panel, [recipe], tmp_path)[0]
+    got = analysed(panel, [recipe], tmp_path)["built"][0]
     reasons = {r["reason"] for r in got["left"]["reasons"]}
     assert "Outside the sectors you chose" in reasons
     assert "Too little data for this screen" in reasons
     assert not any(ch.isdigit() for r in reasons for ch in r)
-
-
-def test_the_profile_is_the_top_quarters_median_place_in_the_universe(cases):
-    seen = 0
-    for panel, recipe, result, got in ranked(cases):
-        rows = result.rows
-        top = rows[: max(1, len(rows) // 4)]
-        for entry in got["profile"]:
-            held = {t: v for t, v in panel.values[entry["id"]].items() if v is not None}
-            place = percentile_ranks(held)
-            mine = [place[r.ticker] for r in top if r.ticker in place]
-            everyone = [place[r.ticker] for r in rows if r.ticker in place]
-            assert close(entry["top"], statistics.median(mine) if len(mine) >= 3 else None)
-            assert close(entry["all"], statistics.median(everyone) if len(everyone) >= 3 else None)
-            assert entry["inScreen"] == any(p.criterion == entry["id"] for p in active(recipe))
-            seen += 1
-    assert seen > 30
-
-
-def test_the_headline_names_the_criterion_that_carries_most(cases):
-    for _, _, _, got in ranked(cases):
-        shares = [x for x in got["influence"] if x["share"] is not None]
-        lead = got["headline"]["lead"]
-        if not shares:
-            assert lead is None
-            continue
-        assert close(lead["share"], max(x["share"] for x in shares))
-        tilt = got["headline"]["tilt"]
-        if len(got["sectors"]) > 1:
-            assert close(abs(tilt["d"]), max(abs(s["top"] - s["all"]) for s in got["sectors"]))
-        else:
-            assert tilt is None

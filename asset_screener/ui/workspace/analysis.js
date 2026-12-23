@@ -1,38 +1,35 @@
-/* What a ranking is made of.
+/* What a ranking leads to.
  *
- * Every figure the Analysis view draws is worked out here, from the
- * ranking score.js produced, and nothing here draws anything. That is
- * what lets tests/test_screener_analysis.py hold each figure to the same
- * sum done in Python.
+ * A ranked list answers "who is on top". This works out what a reader
+ * would ask next, and answers each with companies and filed figures:
  *
- *   spread     how far apart the scores are
- *   influence  how much of that spread each criterion accounts for
- *   sectors    who is in the top quarter, against who was ranked
- *   profile    what the top quarter looks like on things you did not ask for
- *   overlap    criteria that rank companies alike
- *   equal      what your weights changed, against equal weights
- *   left       who is not ranked, and why
+ *   past      ranked a year ago on what was filed by then: what did
+ *             prices do since, and who has climbed or fallen
+ *   robust    which top names stay on top when the weights are moved
+ *   equal     what your weights changed, against equal weights
+ *   price     the growth the price needs from the top names, against
+ *             the growth they have delivered
+ *   against   top names somebody is betting against: short sellers,
+ *             insiders, the share price, or the accounts
+ *   flaw      names held back by one criterion
+ *   pairs     same sector, same score, very different price
+ *   notes     what Asset Researcher has written about ranked companies
+ *   left      who is not ranked, and why
+ *
+ * Nothing here draws anything, and nothing here is an opinion: every
+ * figure is arithmetic on the panel, which is what lets
+ * tests/test_screener_analysis.py redo each one in Python.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./score.js"));
   else root.Analysis = factory(root.Scoring);
 })(typeof self !== "undefined" ? self : this, function (Scoring) {
   "use strict";
-  var OVERLAP = 0.7, MIN_PAIR = 20, TOP_NAMES = 25;
-
-  /* The style a top quarter leans to. Each is read as plain position in
-     the whole universe, high value = high position, whatever the screen
-     thinks is good: a tilt is a fact about the list, not a verdict. */
-  var PROFILE = [
-    { key: "Size", id: "market_cap", low: "smaller", high: "larger" },
-    { key: "Price", id: "pe", low: "cheaper", high: "dearer" },
-    { key: "Profitability", id: "roic", low: "less profitable", high: "more profitable" },
-    { key: "Growth", id: "revenue_growth", low: "slower growing", high: "faster growing" },
-    { key: "Momentum", id: "momentum_12_1", low: "weaker on price", high: "stronger on price" },
-    { key: "Volatility", id: "volatility", low: "calmer", high: "more volatile" },
-    { key: "Debt", id: "net_debt_to_ebitda", low: "less indebted", high: "more indebted" },
-    { key: "Dividend", id: "dividend_yield", low: "lower yielding", high: "higher yielding" }
-  ];
+  var MIN_PAIR = 20, RUNS = 300, SEED = 20261223;
+  /* A reweighting moves each weight by up to this factor, either way. */
+  var SWING = 2;
+  /* Beneish's own line: above it, the accounts resemble a manipulator's. */
+  var BENEISH = -1.78;
 
   function mean(xs) { var t = 0; for (var i = 0; i < xs.length; i++) t += xs[i]; return xs.length ? t / xs.length : null; }
   /* Linear interpolation between the two nearest values. */
@@ -63,82 +60,122 @@
     return sx === 0 || sy === 0 ? null : covariance(xs, ys) / (sx * sy);
   }
   function spearman(xs, ys) { return xs.length < MIN_PAIR ? null : pearson(ranks(xs), ranks(ys)); }
-
-  function spread(rows, method) {
-    var scores = rows.map(function (r) { return r.score; }), sorted = scores.slice().sort(function (a, b) { return a - b; });
-    var n = sorted.length, tenth = Math.max(1, Math.floor(n / 10));
-    var low = method === "zscore" ? -3 : 0, high = method === "zscore" ? 3 : 100, count = 20, bins = [];
-    for (var b = 0; b < count; b++) bins.push(0);
-    scores.forEach(function (s) { bins[Math.min(count - 1, Math.max(0, Math.floor((s - low) / (high - low) * count)))]++; });
-    return {
-      n: n, low: low, high: high, bins: bins,
-      min: sorted[0], max: sorted[n - 1],
-      q1: quantile(sorted, 0.25), median: quantile(sorted, 0.5), q3: quantile(sorted, 0.75),
-      top: mean(sorted.slice(n - tenth)), bottom: mean(sorted.slice(0, tenth)),
-      gap: mean(sorted.slice(n - tenth)) - mean(sorted.slice(0, tenth))
+  /* A small seeded generator, so the same screen gives the same answer. */
+  function generator(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0; var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
 
-  /* A weighted average's spread splits exactly into one piece per
-     criterion: weight times how that criterion moves with the score.
-     For the other two ways of combining there is no exact split, and
-     the same measure is used without the weight, as a reading. */
-  function influence(ctx, rows, active, combine) {
-    var total = 0; active.forEach(function (p) { total += p.weight; });
-    var out = active.map(function (p, k) {
-      var xs = [], ys = [];
-      rows.forEach(function (r) { if (r.parts[k] != null) { xs.push(r.parts[k]); ys.push(r.score); } });
-      var c = xs.length > 1 ? covariance(xs, ys) : 0;
-      return { id: p.criterion, label: ctx.data.crit[ctx.index[p.criterion]].label,
-        weight: total ? p.weight / total : 0, raw: Math.max(0, (combine === "average" ? p.weight : 1) * c) };
+  /* How many names "the top" is: twenty-five, or a quarter of a short list. */
+  function topCount(n) { return n < 8 ? 0 : Math.min(25, Math.max(3, Math.round(n / 4))); }
+
+  /* One company's score from its standings, as score.js combines them. */
+  function combined(parts, weights, combine, skip) {
+    var covered = 0, total = 0, logs = 0, lowest = null;
+    for (var k = 0; k < parts.length; k++) {
+      if (k === skip || parts[k] == null) continue;
+      covered += weights[k]; total += weights[k] * parts[k];
+      logs += weights[k] * Math.log(Math.max(parts[k], 0.5));
+      lowest = lowest == null ? parts[k] : Math.min(lowest, parts[k]);
+    }
+    if (!covered) return null;
+    return combine === "geometric" ? Math.exp(logs / covered) : combine === "weakest" ? lowest : total / covered;
+  }
+
+  function label(ctx, id) { return ctx.data.crit[ctx.index[id]].label; }
+  function valueOf(ctx, id, i) { var ci = ctx.index[id]; return ci == null ? null : ctx.data.V[ci][i]; }
+  /* Plain place in the whole universe, 0 to 100, high value = high place. */
+  function placeOf(ctx, id) { var ci = ctx.index[id]; return ci == null ? null : Scoring.normalised(ctx, ci, false, "percentile"); }
+
+  // ---------------------------------------------------------------- past
+  /* The same screen, scored on the panel as it stood a year ago. */
+  function thenContext(ctx) {
+    if (!ctx.data.then) return null;
+    if (!ctx.then) ctx.then = Scoring.context({ companies: ctx.data.companies, crit: ctx.data.crit, V: ctx.data.then.V });
+    return ctx.then;
+  }
+  function group(xs) { return { n: xs.length, mean: mean(xs), median: xs.length ? median(xs) : null }; }
+
+  function past(ctx, recipe, res, N) {
+    var was = thenContext(ctx);
+    if (!was) return null;
+    var then = ctx.data.then, old = Scoring.score(was, recipe);
+    var out = { as_of: then.as_of, end: then.end, missing: [], ok: false };
+    res.active.forEach(function (p) {
+      var row = then.V[ctx.index[p.criterion]];
+      if (!row || !row.some(function (v) { return v != null; })) out.missing.push({ id: p.criterion, label: label(ctx, p.criterion) });
     });
-    var sum = 0; out.forEach(function (o) { sum += o.raw; });
-    out.forEach(function (o) { o.share = sum > 0 ? o.raw / sum : null; delete o.raw; });
+    if (old.error || !old.rows || old.rows.length < 8) return out;
+    var held = old.rows.filter(function (r) { return then.ret[r.i] != null; });
+    if (held.length < 8) return out;
+    out.ok = true; out.n = held.length; out.ranked = old.rows.length;
+    var size = Math.floor(held.length / 4), rets = held.map(function (r) { return then.ret[r.i]; });
+    out.quarters = [0, 1, 2, 3].map(function (q) {
+      return group(rets.slice(q * size, q === 3 ? held.length : (q + 1) * size)); });
+    out.all = group(rets);
+    out.spread = out.quarters[0].mean - out.quarters[3].mean;
+    out.ic = spearman(held.map(function (r) { return r.score; }), rets);
+    var beat = 0; rets.slice(0, size).forEach(function (x) { if (x > out.all.median) beat++; });
+    out.beat = beat; out.of = size;
+    out.points = held.map(function (r, k) { return { t: r.t, i: r.i, rank: r.rank, ret: then.ret[r.i], top: k < size }; });
+
+    // who has moved since
+    var before = {}, now = {}; old.rows.forEach(function (r) { before[r.t] = r.rank; });
+    res.rows.forEach(function (r) { now[r.t] = r.rank; });
+    var edge = Math.max(N, Math.floor(res.rows.length / 4)), moved = [];
+    res.rows.forEach(function (r) {
+      if (before[r.t] == null) return;
+      moved.push({ t: r.t, i: r.i, rank: r.rank, was: before[r.t], d: before[r.t] - r.rank, ret: then.ret[r.i],
+        lag: then.ret[r.i] != null && then.ret[r.i] < out.all.median });
+    });
+    out.up = moved.filter(function (m) { return m.rank <= edge && m.d > 0; })
+      .sort(function (a, b) { return b.d - a.d || a.rank - b.rank; }).slice(0, 6);
+    var oldEdge = Math.max(N, Math.floor(old.rows.length / 4));
+    out.down = moved.filter(function (m) { return m.was <= oldEdge && m.d < 0; })
+      .sort(function (a, b) { return a.d - b.d || a.was - b.was; }).slice(0, 6);
+    var stayed = 0; res.rows.slice(0, N).forEach(function (r) { if (before[r.t] != null && before[r.t] <= N) stayed++; });
+    out.stayed = stayed; out.top = N;
+    out.quiet = moved.filter(function (m) { return m.rank <= edge && m.d > 0 && m.lag; }).length;
     return out;
   }
 
-  function quarter(rows) { return rows.slice(0, Math.max(1, Math.floor(rows.length / 4))); }
-
-  function sectors(ctx, rows) {
-    var top = quarter(rows), all = {}, lead = {};
-    rows.forEach(function (r) { var s = ctx.data.companies[r.i].s; all[s] = (all[s] || 0) + 1; });
-    top.forEach(function (r) { var s = ctx.data.companies[r.i].s; lead[s] = (lead[s] || 0) + 1; });
-    return Object.keys(all).map(function (s) {
-      return { name: s, nAll: all[s], nTop: lead[s] || 0, all: all[s] / rows.length, top: (lead[s] || 0) / top.length };
-    }).sort(function (a, b) { return b.top - a.top || b.all - a.all || (a.name < b.name ? -1 : 1); });
-  }
-
-  function profile(ctx, rows, active) {
-    var top = quarter(rows), used = {};
-    active.forEach(function (p) { used[p.criterion] = true; });
-    return PROFILE.filter(function (f) { return ctx.index[f.id] != null; }).map(function (f) {
-      var place = Scoring.normalised(ctx, ctx.index[f.id], false, "percentile");
-      var pick = function (set) { return set.map(function (r) { return place[r.i]; }).filter(function (v) { return v != null; }); };
-      var a = pick(top), b = pick(rows);
-      return { key: f.key, id: f.id, label: ctx.data.crit[ctx.index[f.id]].label, low: f.low, high: f.high,
-        top: a.length >= 3 ? median(a) : null, all: b.length >= 3 ? median(b) : null, inScreen: !!used[f.id] };
-    });
-  }
-
-  function overlap(ctx, rows, active) {
-    var n = active.length, m = [], pairs = [];
-    for (var a = 0; a < n; a++) { m.push([]); for (var b = 0; b < n; b++) m[a].push(a === b ? 1 : null); }
-    for (a = 0; a < n; a++) for (b = a + 1; b < n; b++) {
-      var xs = [], ys = [];
-      rows.forEach(function (r) { if (r.parts[a] != null && r.parts[b] != null) { xs.push(r.parts[a]); ys.push(r.parts[b]); } });
-      var rho = spearman(xs, ys);
-      m[a][b] = m[b][a] = rho;
-      if (rho != null) pairs.push({ a: active[a].criterion, b: active[b].criterion, rho: rho });
+  // -------------------------------------------------------------- robust
+  /* Move every weight at random, by up to SWING either way, many times
+     over, and count how often each company is still in the top N. The
+     companies ranked stay the same ones; only their order is redone. */
+  function robust(ctx, rows, active, combine, N) {
+    if (!N) return null;
+    var out = { runs: RUNS, n: N, swing: SWING, fixed: active.length < 2 || combine === "weakest" };
+    var weights = active.map(function (p) { return p.weight; }), count = {}, k;
+    rows.forEach(function (r) { count[r.t] = 0; });
+    if (out.fixed) rows.slice(0, N).forEach(function (r) { count[r.t] = RUNS; });
+    else {
+      var next = generator(SEED), span = Math.log(SWING);
+      for (var run = 0; run < RUNS; run++) {
+        var w = weights.map(function (x) { return x * Math.exp((next() * 2 - 1) * span); });
+        var scored = rows.map(function (r) { return [combined(r.parts, w, combine, -1), r.t]; });
+        scored.sort(function (a, b) { return b[0] - a[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });
+        for (k = 0; k < N; k++) count[scored[k][1]]++;
+      }
     }
-    pairs.sort(function (x, y) { return Math.abs(y.rho) - Math.abs(x.rho); });
-    return { ids: active.map(function (p) { return p.criterion; }),
-      labels: active.map(function (p) { return ctx.data.crit[ctx.index[p.criterion]].label; }),
-      m: m, pairs: pairs, close: pairs.filter(function (p) { return p.rho >= OVERLAP; }),
-      against: pairs.filter(function (p) { return p.rho <= -OVERLAP; }) };
+    var lean = function (r) {
+      var best = -1; r.parts.forEach(function (p, j) { if (p != null && (best < 0 || p > r.parts[best])) best = j; });
+      return best < 0 ? null : { id: active[best].criterion, label: label(ctx, active[best].criterion), part: r.parts[best] };
+    };
+    out.names = rows.slice(0, N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, stay: count[r.t] / RUNS, lean: lean(r) }; });
+    out.core = out.names.filter(function (x) { return x.stay >= 0.9; }).length;
+    out.shaky = out.names.filter(function (x) { return x.stay < 0.5; }).sort(function (a, b) { return a.stay - b.stay || a.rank - b.rank; });
+    out.knocking = rows.slice(N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, stay: count[r.t] / RUNS }; })
+      .filter(function (x) { return x.stay >= 0.5; }).sort(function (a, b) { return b.stay - a.stay || a.rank - b.rank; }).slice(0, 5);
+    return out;
   }
 
-  function equal(rows) {
-    var of = Math.min(TOP_NAMES, rows.length), kept = 0;
+  function equal(rows, N) {
+    var of = N || Math.min(25, rows.length), kept = 0;
     var moved = rows.map(function (r) { return { t: r.t, rank: r.rank, was: r.equalRank, d: r.equalRank - r.rank }; });
     moved.forEach(function (x) { if (x.rank <= of && x.was <= of) kept++; });
     var byUp = moved.slice().sort(function (a, b) { return b.d - a.d || a.rank - b.rank; });
@@ -148,6 +185,139 @@
       down: byDown.filter(function (x) { return x.d < 0; }).slice(0, 5) };
   }
 
+  // --------------------------------------------------------------- price
+  /* The growth the price needs, against the growth already delivered.
+     Both are library criteria: a ten-year discounted cash flow solved
+     backwards, and the five-year growth of free cash flow as filed. */
+  function price(ctx, rows, active, N) {
+    if (!N || ctx.index.implied_growth == null || ctx.index.expectations_gap == null) return null;
+    var read = function (r) {
+      var need = valueOf(ctx, "implied_growth", r.i), gap = valueOf(ctx, "expectations_gap", r.i);
+      return need == null || gap == null ? null : { t: r.t, i: r.i, rank: r.rank, need: need, done: need - gap, gap: gap };
+    };
+    var all = rows.map(read).filter(Boolean), top = rows.slice(0, N).map(read).filter(Boolean);
+    if (!top.length) return null;
+    var under = function (xs) { return xs.filter(function (x) { return x.gap < 0; }).length; };
+    return { n: N, read: top.length, under: under(top), listRead: all.length, listUnder: under(all),
+      names: top.sort(function (a, b) { return a.gap - b.gap || a.rank - b.rank; }),
+      inScreen: active.some(function (p) { return p.criterion === "implied_growth" || p.criterion === "expectations_gap"; }) };
+  }
+
+  // ------------------------------------------------------------- against
+  /* Each test reads one library criterion. `edge` is a place in the
+     whole universe, 0 to 100: at or past it, the reading is unusual. */
+  var TESTS = [
+    { id: "short_interest", kind: "shorts", high: 95 },
+    { id: "return_12m", kind: "price", low: 10 },
+    { id: "insider_net_buying", kind: "insiders", low: 5, below: 0 },
+    { id: "accruals", kind: "accounts", high: 95, above: 0 },
+    { id: "receivables_vs_revenue", kind: "accounts", high: 95, above: 0 },
+    { id: "beneish_m", kind: "accounts", above: BENEISH },
+    { id: "late_filings", kind: "filings", above: 0 },
+    { id: "restatement_notices", kind: "filings", above: 0 }
+  ];
+  function against(ctx, rows, N) {
+    if (!N) return null;
+    var tests = TESTS.filter(function (t) { return ctx.index[t.id] != null && ctx.data.V[ctx.index[t.id]].some(function (v) { return v != null; }); })
+      .map(function (t) { return { t: t, place: placeOf(ctx, t.id) }; });
+    if (!tests.length) return null;
+    var flagsOf = function (r) {
+      var out = [];
+      tests.forEach(function (x) {
+        var t = x.t, v = valueOf(ctx, t.id, r.i), at = x.place[r.i];
+        if (v == null || ctx.na[ctx.index[t.id]][r.i]) return;
+        if (t.high != null && !(at >= t.high)) return;
+        if (t.low != null && !(at <= t.low)) return;
+        if (t.above != null && !(v > t.above)) return;
+        if (t.below != null && !(v < t.below)) return;
+        out.push({ id: t.id, kind: t.kind, value: v, place: at });
+      });
+      return out;
+    };
+    var flagged = 0; rows.forEach(function (r) { if (flagsOf(r).length) flagged++; });
+    var names = rows.slice(0, N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, flags: flagsOf(r) }; })
+      .filter(function (x) { return x.flags.length; });
+    var kinds = {}; names.forEach(function (x) { var seen = {}; x.flags.forEach(function (f) { if (!seen[f.kind]) { seen[f.kind] = 1; kinds[f.kind] = (kinds[f.kind] || 0) + 1; } }); });
+    var out = { n: N, names: names, clear: N - names.length, kinds: kinds, listFlagged: flagged, list: rows.length,
+      tests: tests.map(function (x) { return x.t.id; }), buying: [], contrary: [] };
+    if (ctx.index.insider_cluster != null) {
+      var buyers = function (r) { return valueOf(ctx, "insider_cluster", r.i); };
+      out.buying = rows.slice(0, N).filter(function (r) { return buyers(r) >= 2; })
+        .map(function (r) { return { t: r.t, i: r.i, rank: r.rank, buyers: buyers(r) }; });
+      out.contrary = rows.slice(Math.floor(rows.length * 0.75)).filter(function (r) { return buyers(r) >= 2; })
+        .map(function (r) { return { t: r.t, i: r.i, rank: r.rank, buyers: buyers(r) }; })
+        .sort(function (a, b) { return b.buyers - a.buyers || b.rank - a.rank; }).slice(0, 5);
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- flaw
+  /* Score each company again without its own worst criterion, and see
+     where that would put it among the scores as they stand. */
+  function flaw(ctx, rows, active, combine, method, N) {
+    if (!N || active.length < 3) return null;
+    var weights = active.map(function (p) { return p.weight; }), weak = method === "zscore" ? -0.67 : 25;
+    var scores = rows.map(function (r) { return r.score; }).sort(function (a, b) { return b - a; });
+    var out = [];
+    rows.slice(N).forEach(function (r) {
+      var worst = -1, have = 0;
+      r.parts.forEach(function (p, k) { if (p == null) return; have++; if (worst < 0 || p < r.parts[worst]) worst = k; });
+      if (have < 3 || r.parts[worst] > weak) return;
+      var s = combined(r.parts, weights, combine, worst), would = 1;
+      for (var k = 0; k < scores.length && scores[k] > s; k++) would++;
+      if (would > N) return;
+      out.push({ t: r.t, i: r.i, rank: r.rank, would: would, id: active[worst].criterion,
+        label: label(ctx, active[worst].criterion), part: r.parts[worst], value: valueOf(ctx, active[worst].criterion, r.i) });
+    });
+    out.sort(function (a, b) { return a.would - b.would || a.rank - b.rank; });
+    return { n: N, names: out.slice(0, 6), found: out.length };
+  }
+
+  // --------------------------------------------------------------- pairs
+  /* Two companies in one sector, both in the top quarter, that the
+     screen scores alike and the market prices very differently. The price is operating profit over
+     enterprise value, or net earnings over market value where a company
+     has no operating profit to speak of. */
+  function pairs(ctx, rows, method) {
+    var id = ctx.index.ebit_yield != null ? "ebit_yield" : ctx.index.earnings_yield != null ? "earnings_yield" : null;
+    if (!id || rows.length < 8) return null;
+    var near = method === "zscore" ? 0.15 : 3, half = rows.slice(0, Math.ceil(rows.length / 4)), by = {};
+    half.forEach(function (r) {
+      var y = valueOf(ctx, id, r.i); if (y == null || !(y > 0)) return;
+      var s = ctx.data.companies[r.i].s; (by[s] = by[s] || []).push({ t: r.t, i: r.i, rank: r.rank, score: r.score, y: y });
+    });
+    var found = [];
+    Object.keys(by).forEach(function (s) {
+      var g = by[s];
+      for (var a = 0; a < g.length; a++) for (var b = a + 1; b < g.length; b++) {
+        if (Math.abs(g[a].score - g[b].score) > near) continue;
+        var cheap = g[a].y >= g[b].y ? g[a] : g[b], dear = cheap === g[a] ? g[b] : g[a];
+        found.push({ sector: s, cheap: cheap, dear: dear, ratio: cheap.y / dear.y });
+      }
+    });
+    found.sort(function (x, y) { return y.ratio - x.ratio || x.cheap.rank - y.cheap.rank; });
+    var used = {}, out = [];
+    found.forEach(function (p) {
+      if (out.length >= 5 || p.ratio < 1.5 || used[p.cheap.t] || used[p.dear.t]) return;
+      used[p.cheap.t] = used[p.dear.t] = true; out.push(p);
+    });
+    return { id: id, label: label(ctx, id), near: near, names: out };
+  }
+
+  // --------------------------------------------------------------- notes
+  function notes(ctx, res) {
+    var held = ctx.data.notes; if (!held) return null;
+    var rank = {}; res.rows.forEach(function (r) { rank[r.t] = r.rank; });
+    var out = [];
+    ctx.data.companies.forEach(function (c, i) {
+      var n = held[c.t]; if (!n) return;
+      out.push({ t: c.t, i: i, rank: rank[c.t] == null ? null : rank[c.t], finding: n.finding, metric: n.metric, value: n.value, record: n.record });
+    });
+    out.sort(function (a, b) { return (a.rank == null ? 1e9 : a.rank) - (b.rank == null ? 1e9 : b.rank); });
+    return out.length ? { of: res.rows.length, names: out } : null;
+  }
+
+  // ---------------------------------------------------------------- left
   function plain(reason) {
     if (/^Sector is /.test(reason)) return "Outside the sectors you chose";
     if (/^Data for only /.test(reason)) return "Too little data for this screen";
@@ -172,30 +342,23 @@
     };
   }
 
-  /* The one thing each part has to say, as figures. The view puts them
-     into words; keeping the words out of here keeps this testable. */
-  function headline(a) {
-    var lead = null; a.influence.forEach(function (x) { if (x.share != null && (!lead || x.share > lead.share)) lead = x; });
-    var tilt = null; a.sectors.forEach(function (s) { var d = s.top - s.all; if (!tilt || Math.abs(d) > Math.abs(tilt.d)) tilt = { name: s.name, d: d, top: s.top, all: s.all }; });
-    return { gap: a.spread.gap, lead: lead, tilt: a.sectors.length > 1 ? tilt : null, repeats: a.overlap.close.length };
-  }
-
   function build(ctx, recipe, res) {
     if (!res || res.error || !res.rows || !res.rows.length) return null;
-    var rows = res.rows, active = res.active, out = {
-      n: rows.length, method: res.method, combine: recipe.combine || "average",
-      spread: spread(rows, res.method),
-      influence: influence(ctx, rows, active, recipe.combine || "average"),
-      sectors: sectors(ctx, rows),
-      profile: profile(ctx, rows, active),
-      overlap: overlap(ctx, rows, active),
-      equal: equal(rows),
-      left: left(ctx, recipe, res, active),
-      quarter: quarter(rows).length
+    var rows = res.rows, active = res.active, combine = recipe.combine || "average", N = topCount(rows.length);
+    return {
+      n: rows.length, top: N, method: res.method, combine: combine,
+      past: N ? past(ctx, recipe, res, N) : null,
+      robust: robust(ctx, rows, active, combine, N),
+      equal: equal(rows, N),
+      price: price(ctx, rows, active, N),
+      against: against(ctx, rows, N),
+      flaw: flaw(ctx, rows, active, combine, res.method, N),
+      pairs: pairs(ctx, rows, res.method),
+      notes: notes(ctx, res),
+      left: left(ctx, recipe, res, active)
     };
-    out.headline = headline(out);
-    return out;
   }
 
-  return { build: build, ranks: ranks, spearman: spearman, quantile: quantile, PROFILE: PROFILE };
+  return { build: build, ranks: ranks, spearman: spearman, quantile: quantile, combined: combined,
+    topCount: topCount, RUNS: RUNS, SEED: SEED, SWING: SWING, BENEISH: BENEISH, TESTS: TESTS };
 });

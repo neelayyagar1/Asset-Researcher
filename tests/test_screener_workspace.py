@@ -230,3 +230,12 @@ def test_the_table_that_opens_rows_is_given_the_apps_own_stylesheet(monkeypatch)
     assert "data-open" in page and "setComponentValue" in page
     sheet = theme.sheet()
     assert "<style" not in sheet and "--accent" in sheet and "table.as-table" in sheet
+
+
+def test_the_criterion_list_opens_on_a_click_as_well_as_on_focus():
+    """Adding a criterion from the list leaves the box focused, so the
+    next click on it is not a focus and the list stayed shut until
+    something was typed. The click itself has to open it."""
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    assert '$("#add").addEventListener("focus", addMenu)' in source
+    assert '$("#add").addEventListener("click"' in source

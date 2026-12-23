@@ -26,10 +26,17 @@ NAME = "screen_workspace"
 _component = None
 
 
-def payload(panel) -> dict:
+def payload(panel, then: dict | None = None, notes: dict | None = None,
+            researcher: str = "") -> dict:
     """The panel as the workspace reads it: one row of values per
     criterion, in company order. Floats are sent whole - a rounded value
-    can change a tie, and a changed tie is a different ranking."""
+    can change a tie, and a changed tie is a different ranking.
+
+    `then` is the same panel a year ago with each company's price change
+    since (asset_screener/history.py), laid out the same way so the same
+    screen can be scored on it. `notes` is what Asset Researcher has
+    written, by ticker. The Analysis view reads both; without them it
+    leaves those parts out."""
     tickers = [c.ticker for c in panel.companies]
     index = {t: i for i, t in enumerate(tickers)}
     criteria, values = [], []
@@ -46,7 +53,7 @@ def payload(panel) -> dict:
             "na": sorted(index[t] for t in skipped if t in index),
         })
         values.append([_finite(held.get(t)) for t in tickers])
-    return {
+    out = {
         "as_of": panel.as_of,
         "companies": [
             {"t": c.ticker, "n": display_name(c.name), "s": c.sector}
@@ -55,6 +62,19 @@ def payload(panel) -> dict:
         "crit": criteria,
         "V": values,
     }
+    if then:
+        out["then"] = {
+            "as_of": then["as_of"], "end": then["end"],
+            "V": [
+                [_finite(then["values"].get(cid, {}).get(t)) for t in tickers]
+                for cid in panel.criteria
+            ],
+            "ret": [_finite(then["returns"].get(t)) for t in tickers],
+        }
+    if notes:
+        out["notes"] = {t: notes[t] for t in tickers if t in notes}
+        out["researcher"] = researcher
+    return out
 
 
 def _finite(x):

@@ -316,17 +316,20 @@ def believable_price(row: dict, closes: dict[str, float] | None) -> float | None
 def insider_scalars(
     store: Store, cik: int, today: date,
     closes: dict[str, float] | None = None,
+    as_of: str | None = None,
 ) -> dict[str, float | None]:
     """The insider criteria for one company, or {} if none are loaded.
 
     `closes` is the company's closing price by date, where there is one,
-    and is used only to refuse a price that cannot be right.
+    and is used only to refuse a price that cannot be right. `as_of`
+    leaves out every trade reported after that day.
     """
     if not store.get_meta(f"insiders_from:{cik}"):
         return {}
-    amendments = {f.accn for f in store.filings(cik) if f.form == "4/A"}
+    amendments = {f.accn for f in store.filings(cik, as_of) if f.form == "4/A"}
     rows = by_insiders(whole_reinvestments(without_superseded(
-        [dict(row) for row in store.insider_transactions(cik)], amendments
+        [dict(row) for row in store.insider_transactions(cik)
+         if as_of is None or row["filed"] <= as_of], amendments
     )))
     year_ago = (today - timedelta(days=365)).isoformat()
     quarter_ago = (today - timedelta(days=91)).isoformat()

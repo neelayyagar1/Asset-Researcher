@@ -431,7 +431,8 @@ table.as-compare td.c::before { content: ""; position: absolute; inset: 3px 2px;
   border-radius: 2px; background: var(--tone, transparent); opacity: var(--a, 0); }
 table.as-compare td.c span { position: relative; }
 .as-at { font-size: var(--t2); margin-left: var(--s3); color: var(--ink2);
-  display: inline-block; min-width: 22px; text-align: right; }
+  display: inline-block; min-width: 34px; text-align: right; }
+.as-way { color: var(--ink2); margin-left: 2px; cursor: help; }
 .as-at.good { color: var(--good); font-weight: 600; }
 .as-at.bad { color: var(--bad); font-weight: 600; }
 

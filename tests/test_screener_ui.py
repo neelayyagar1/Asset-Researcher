@@ -226,15 +226,19 @@ def test_a_standing_is_printed_as_a_number_beside_its_mark():
     row = {"label": "Margin", "family": "", "value": "12.0%", "universe": 91.0,
            "sector": 20.0, "neutral": False, "not_applicable": False}
     html = ui.profile_table([row])
-    assert '<span class="as-at good">91</span>' in html
+    assert '<span class="as-at good">91%</span>' in html
     # The sector reading is a bar out from the middle, never a colour:
     # twenty of a hundred is thirty short of the middle, to the left.
-    assert '<i style="left:20.0%;width:30.0%"></i></span><span class="as-at">20</span>' in html
+    assert '<i style="left:20.0%;width:30.0%"></i></span><span class="as-at">20%</span>' in html
     assert "behind the middle" in html and "as-vs good" not in html
     ahead = ui.profile_table([{**row, "sector": 80.0}])
     assert '<i style="left:50.0%;width:30.0%"></i>' in ahead and "ahead of the middle" in ahead
     neutral = ui.profile_table([{**row, "neutral": True}])
-    assert "as-at good" not in neutral and '<span class="as-at ">91</span>' in neutral
+    assert "as-at good" not in neutral and '<span class="as-at ">91%</span>' in neutral
+    # Which way is better is said beside the name, or 27% reads as a mistake.
+    assert "higher is better" in ui.profile_table([{**row, "better": "higher"}])
+    assert "lower is better" in ui.profile_table([{**row, "better": "lower"}])
+    assert "Share of all companies it beats" in html
 
 
 def test_a_table_that_scrolls_can_be_reached_from_the_keyboard():
@@ -276,4 +280,4 @@ def test_a_score_is_shown_to_one_decimal_like_the_ranking():
 
 def test_a_group_score_with_no_data_is_a_dash_not_a_zero():
     html = ui.families([("Quality", 81.4), ("Insiders", None)])
-    assert ">81<" in html and 'class="none"' in html and ">0<" not in html
+    assert ">81%<" in html and 'class="none"' in html and ">0<" not in html
