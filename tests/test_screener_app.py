@@ -249,8 +249,20 @@ def test_save_keeps_the_screen_and_it_opens_from_the_first_page(store_path, sent
     assert fresh.session_state["picks"] == ["gross_margin"]
     assert fresh.session_state["recipe_name"] == "Fat margins"
 
+    # Delete asks first, and Keep leaves the screen where it was.
     again = _open()
     again.button(key="saved_rm_fat-margins").click()
+    again = again.run()
+    assert "Delete this screen?" in page_text(again)
+    assert "Fat margins" in page_text(again)
+    again.button(key="saved_rm_no_fat-margins").click()
+    again = again.run()
+    assert "Delete this screen?" not in page_text(again)
+    assert "Fat margins" in page_text(_open())
+
+    again.button(key="saved_rm_fat-margins").click()
+    again = again.run()
+    again.button(key="saved_rm_yes_fat-margins").click()
     again = again.run()
     assert "Nothing saved yet" in page_text(again)
 

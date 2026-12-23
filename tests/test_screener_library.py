@@ -169,3 +169,27 @@ def test_the_sector_table_never_uses_the_licensed_vocabulary():
     assert "Communication Services" not in names
     for low, high, _ in table["ranges"]:
         assert low <= high
+
+
+def test_a_company_is_ranked_against_the_companies_it_competes_with():
+    # Each of these is where its industry code alone would not put it.
+    assert sector_for("3021", "NKE") == "Consumer Discretionary"   # rubber footwear
+    assert sector_for("3100", "TPR") == "Consumer Discretionary"   # leather
+    assert sector_for("3829", "TMO") == "Health Care"              # instruments
+    assert sector_for("4922", "KMI") == "Energy"                   # gas transmission
+    assert sector_for("7320", "SPGI") == "Financials"              # credit reporting
+    assert sector_for("3841", "MMM") == "Industrials"
+    # The code still decides for a company nobody has listed.
+    assert sector_for("3021") == "Materials"
+
+
+def test_return_on_capital_counts_the_leases_a_business_runs_on():
+    from asset_screener.concepts import load_concepts
+    from asset_screener.library import load_library
+    from asset_screener.formula import names_in
+
+    lease = load_concepts()["operating_lease_liability"]
+    assert lease.kind == "stock" and lease.pick == "max"
+    assert "OperatingLeaseLiabilityNoncurrent" in lease.stored_tags
+    capital = load_library().derived["invested_capital"]
+    assert "operating_lease_liability" in names_in(capital)

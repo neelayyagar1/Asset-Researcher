@@ -210,3 +210,76 @@ def test_a_number_too_long_to_be_a_figure_is_missing_not_a_crash():
     huge = "9" * 400
     for text in (f"{huge} / 3", f"{huge} - 0.5", f"sqrt({huge})", f"revenue * {huge}"):
         assert scope().evaluate(parse(text)) is None
+
+
+# ------------------------------------------------- one period per formula
+
+# `fees` is filed every quarter, `interest` once a year. "now" for the
+# second is last year's figure standing in.
+MIXED = {
+    "fees": {("now", 0): 200, ("now", 1): 150, ("fy", 0): 160, ("fy", 1): 140},
+    "interest": {("now", 0): 20, ("fy", 0): 20, ("fy", 1): 16},
+    "debt": {("now", 0): 400, ("now", 1): 380, ("fy", 0): 390},
+}
+BASIS = {"fees": "TTM", "interest": "FY", "debt": "MRQ"}
+
+
+def mixed_scope(definitions=None, basis=BASIS):
+    def lookup(name, mode, offset):
+        if mode == "year":
+            mode = "now" if BASIS[name] == "MRQ" else "fy"
+        return MIXED[name].get((mode, offset))
+    return Scope(
+        lookup, set(MIXED), {"price": 10.0},
+        {k: parse(v) for k, v in (definitions or {}).items()},
+        basis.get if basis else None,
+    )
+
+
+def test_a_ratio_is_never_twelve_months_over_a_fiscal_year():
+    s = mixed_scope()
+    # 200 / 20 would be this year's fees over last year's interest.
+    assert s.evaluate(parse("fees / interest")) == 160 / 20
+    assert s.from_year
+    # Nothing mixed, nothing changed.
+    assert s.evaluate(parse("fees / debt")) == 200 / 400
+    assert not s.from_year
+
+
+def test_the_year_is_used_through_a_definition_and_from_memory():
+    s = mixed_scope({"cover": "fees / interest", "twice": "cover * 2"})
+    assert s.evaluate(parse("twice")) == 16
+    # `cover` is remembered now; the second reading must not forget
+    # which lines it was built from.
+    assert s.evaluate(parse("cover")) == 8
+    assert s.from_year
+
+
+def test_a_balance_and_the_price_stay_current_when_the_year_is_used():
+    s = mixed_scope()
+    assert s.evaluate(parse("(fees - interest) / debt * price")) == (160 - 20) / 400 * 10
+    assert s.evaluate(parse("growth(fees) + 0 * interest")) == pytest.approx(160 / 140 - 1)
+
+
+def test_a_line_read_only_to_decide_does_not_change_the_period():
+    s = mixed_scope()
+    assert s.evaluate(parse("if_(interest > 0, fees, na())")) == 200
+    assert not s.from_year
+    assert s.evaluate(parse("fees if interest > 0 else 0")) == 200
+    # ... and one read inside fy() was never "now" to begin with.
+    assert s.evaluate(parse("fees / fy(interest)")) == 10
+    assert not s.from_year
+
+
+def test_a_missing_annual_line_mixes_nothing():
+    s = mixed_scope()
+    MIXED["interest"][("now", 0)] = None
+    try:
+        assert s.evaluate(parse("fees + nz(interest)")) == 200
+        assert not s.from_year
+    finally:
+        MIXED["interest"][("now", 0)] = 20
+
+
+def test_without_a_basis_a_formula_is_read_as_written():
+    assert mixed_scope(basis=None).evaluate(parse("fees / interest")) == 10

@@ -114,7 +114,8 @@ derived:
   # nothing about what the business pays.
   tax_rate: clip(coalesce(income_tax / pos(pretax_income), 0.21), 0, 0.40)
   nopat: ebit * (1 - tax_rate)
-  invested_capital: total_debt + total_equity - cash_and_investments
+  # Leases count as capital. See `operating_lease_liability`.
+  invested_capital: total_debt + nz(operating_lease_liability) + total_equity - cash_and_investments
   working_capital: current_assets - current_liabilities
   # The line is net of the cash that came with the company bought. A
   # deal paid for in shares brings cash in and the line goes negative -
@@ -356,7 +357,7 @@ criteria:
     unit: pct
     better: higher
     not_for: [financial]
-    description: Trailing after-tax operating profit over average invested capital (debt plus equity, less cash and short-term investments). Not reported where invested capital is under 5% of total assets, because a return on almost nothing is not a return.
+    description: Trailing after-tax operating profit over average invested capital (debt, operating leases and equity, less cash and short-term investments). Not reported where invested capital is under 5% of total assets, because a return on almost nothing is not a return.
   - id: roic_5y
     label: ROIC, 5-year average
     family: Quality

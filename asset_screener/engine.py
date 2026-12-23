@@ -53,7 +53,13 @@ class CompanyView:
     def lookup(self, name: str, mode: str, offset: int) -> float | None:
         if mode == "fy":
             return self.fundamentals.annual(name, offset)
+        if mode == "year" and name in self.fundamentals.basis and \
+                self.fundamentals.basis[name] != "MRQ":
+            return self.fundamentals.annual(name, offset)
         return self.fundamentals.current(name, offset)
+
+    def basis(self, name: str) -> str | None:
+        return self.fundamentals.basis.get(name)
 
 
 @dataclass
@@ -65,6 +71,9 @@ class Panel:
     values: dict[str, dict[str, float | None]] = field(default_factory=dict)
     # criterion id -> tickers the criterion does not apply to
     not_applicable: dict[str, set[str]] = field(default_factory=dict)
+    # criterion id -> tickers whose figure is read from the last fiscal
+    # year, because one of its lines is filed only once a year
+    from_year: dict[str, set[str]] = field(default_factory=dict)
     criteria: dict[str, Criterion] = field(default_factory=dict)
     # Which optional data is loaded: prices, short interest, insiders.
     loaded: dict[str, bool] = field(default_factory=dict)
@@ -91,6 +100,7 @@ class Panel:
         """Evaluate one criterion over every company. Used at build."""
         values: dict[str, float | None] = {}
         skipped: set[str] = set()
+        yearly: set[str] = set()
         for ticker, view in self.views.items():
             if not criterion.applies_to(
                     view.company.statement_model, view.company.sector
@@ -99,8 +109,11 @@ class Panel:
                 values[ticker] = None
                 continue
             values[ticker] = view.scope.evaluate(criterion.tree)
+            if view.scope.from_year and values[ticker] is not None:
+                yearly.add(ticker)
         self.values[criterion.id] = values
         self.not_applicable[criterion.id] = skipped
+        self.from_year[criterion.id] = yearly
         self.criteria[criterion.id] = criterion
 
 
@@ -127,6 +140,7 @@ class SessionPanel:
         self._own_values: dict[str, dict[str, float | None]] = {}
         self._own_criteria: dict[str, Criterion] = {}
         self._own_skipped: dict[str, set[str]] = {}
+        self._own_yearly: dict[str, set[str]] = {}
         self._columns: dict[str, dict[str, float | None]] = {}
         self._definitions: dict[str, ast.Expression] = {}
         self._scopes: dict[str, Scope] = {}
@@ -136,6 +150,7 @@ class SessionPanel:
         self.values = ChainMap(self._own_values, base.values)
         self.criteria = ChainMap(self._own_criteria, base.criteria)
         self.not_applicable = ChainMap(self._own_skipped, base.not_applicable)
+        self.from_year = ChainMap(self._own_yearly, base.from_year)
 
     def tickers(self) -> list[str]:
         return self.base.tickers()
@@ -181,6 +196,7 @@ class SessionPanel:
                 frozenset(load_concepts()),
                 ChainMap(own, view.scalars),
                 ChainMap(self._definitions, self.base.definitions),
+                view.basis,
             )
             self._scopes[ticker] = scope
         return scope
@@ -197,6 +213,7 @@ class SessionPanel:
             )
         values: dict[str, float | None] = {}
         skipped: set[str] = set()
+        yearly: set[str] = set()
         previous = self._definitions.get(criterion.id)
         self._definitions[criterion.id] = criterion.tree
         self._scopes.clear()
@@ -208,7 +225,10 @@ class SessionPanel:
                     skipped.add(ticker)
                     values[ticker] = None
                     continue
-                values[ticker] = self.scope_for(ticker).evaluate(criterion.tree)
+                scope = self.scope_for(ticker)
+                values[ticker] = scope.evaluate(criterion.tree)
+                if scope.from_year and values[ticker] is not None:
+                    yearly.add(ticker)
         except FormulaError:
             if previous is None:
                 self._definitions.pop(criterion.id, None)
@@ -218,6 +238,7 @@ class SessionPanel:
             raise
         self._own_values[criterion.id] = values
         self._own_skipped[criterion.id] = skipped
+        self._own_yearly[criterion.id] = yearly
         self._own_criteria[criterion.id] = criterion
 
     def add_column(self, criterion: Criterion, column: dict[str, float]) -> None:
@@ -239,7 +260,7 @@ class SessionPanel:
         self.revision += 1
         for held in (
             self._own_values, self._own_criteria, self._own_skipped,
-            self._columns, self._definitions,
+            self._own_yearly, self._columns, self._definitions,
         ):
             held.pop(criterion_id, None)
         self._scopes.clear()
@@ -379,7 +400,9 @@ def build_panel(
             company=company, fundamentals=fundamentals, scope=None,  # type: ignore[arg-type]
             scalars=scalars,
         )
-        view.scope = Scope(view.lookup, raw_names, scalars, definitions)
+        view.scope = Scope(
+            view.lookup, raw_names, scalars, definitions, view.basis
+        )
         scalars["implied_fcf_growth"] = _implied_growth(
             view.scope, company.statement_model
         )

@@ -513,6 +513,21 @@ def view_screens() -> None:
             f"<span class='as-quiet'>{_count(item.criteria, 'criterion', 'criteria')}</span>",
             unsafe_allow_html=True,
         )
+        # Deleting asks first. A saved screen is somebody's work and
+        # there is no bin to fetch it back from.
+        if st.session_state.get("saved_rm_asked") == item.slug:
+            cols[2].markdown("<span class='as-row'>Delete this screen?</span>",
+                             unsafe_allow_html=True)
+            if cols[3].button("Delete", key=f"saved_rm_yes_{item.slug}",
+                              use_container_width=True):
+                saved.delete(SCREENS_DIR, item.slug)
+                st.session_state.pop("saved_rm_asked", None)
+                st.rerun()
+            if cols[4].button("Keep", key=f"saved_rm_no_{item.slug}",
+                              type="tertiary", use_container_width=True):
+                st.session_state.pop("saved_rm_asked", None)
+                st.rerun()
+            continue
         cols[2].markdown(
             f"<span class='as-quiet'>Saved {ui.text(fmt.day(item.saved_at[:10]))}</span>",
             unsafe_allow_html=True,
@@ -521,7 +536,7 @@ def view_screens() -> None:
                        on_click=_open_kept, args=(item.slug,))
         if cols[4].button("Delete", key=f"saved_rm_{item.slug}", type="tertiary",
                           use_container_width=True):
-            saved.delete(SCREENS_DIR, item.slug)
+            st.session_state["saved_rm_asked"] = item.slug
             st.rerun()
 
     with st.expander("Open a screen from a file"):
@@ -739,6 +754,7 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
             "label": criterion.label,
             "family": criterion.family,
             "value": fmt.value(values.get(ticker), criterion.unit),
+            "yearly": ticker in PANEL.from_year.get(cid, set()),
             "universe": None if skipped else standing(values, ticker, higher),
             "sector": None if skipped else standing(values, ticker, higher, peers),
             "neutral": criterion.better == "neutral",
@@ -1457,9 +1473,8 @@ def view_data() -> None:
             "not shown for utilities and oil producers. Banks and REITs are "
             "ranked only on the criteria that describe every company. Some "
             "lines, such as interest paid, are filed once a year. A ratio "
-            "that uses one sets the last full year against the latest "
-            "twelve months. Return on capital leaves out operating leases, "
-            "so it runs high for retailers."
+            "that uses one is read from the last fiscal year, top and "
+            "bottom, and the company page marks it."
         ))
 
 

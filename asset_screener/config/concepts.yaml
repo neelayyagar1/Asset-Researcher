@@ -288,11 +288,28 @@ items:
     tags:
       - AccountsReceivableNetCurrent
       - ReceivablesNetCurrent
+  # Most filers state one total. Some state only what their trade calls
+  # it: Nike holds nothing but finished goods and tags only those, and
+  # with the total alone its inventory days were blank, as were 20
+  # others'. The industry totals are read where the plain one is not
+  # filed, then the parts where they add up to a whole.
   inventory:
     label: Inventory
     kind: stock
     unit: USD
+    pick: max
     tags: [InventoryNet]
+    sums:
+      - [InventoryFinishedGoodsNetOfReserves, InventoryWorkInProcessNetOfReserves, InventoryRawMaterialsNetOfReserves]
+      - [InventoryFinishedGoodsNetOfReserves, InventoryWorkInProcessAndRawMaterialsNetOfReserves]
+      - [InventoryFinishedGoodsAndWorkInProcessNetOfReserves, InventoryRawMaterialsAndSuppliesNetOfReserves]
+    fallbacks:
+      - InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings
+      - AirlineRelatedInventoryNet
+      - RetailRelatedInventoryMerchandise
+      - InventoryRealEstate
+      - InventoryOperativeBuilders
+      - InventoryFinishedGoodsNetOfReserves
   ppe_net:
     label: Property, plant and equipment, net
     kind: stock
@@ -375,6 +392,21 @@ items:
     kind: stock
     unit: USD
     tags: [DebtCurrent]
+  # What a company owes on the shops, planes and warehouses it rents.
+  # Since 2019 it is on the balance sheet, and it is capital the business
+  # runs on as surely as a loan is: TJX rents nearly every store it
+  # trades from, and with the leases left out its return on capital read
+  # 106%. Filed as one figure, or as the part due within a year and the
+  # rest; the larger of the two readings is the whole.
+  operating_lease_liability:
+    label: Operating lease liabilities
+    kind: stock
+    unit: USD
+    pick: max
+    tags:
+      - OperatingLeaseLiability
+    sums:
+      - [OperatingLeaseLiabilityCurrent, OperatingLeaseLiabilityNoncurrent]
   short_borrowings:
     label: Short-term borrowings
     kind: stock

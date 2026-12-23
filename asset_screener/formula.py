@@ -175,6 +175,13 @@ class Scope:
     `lookup(name, mode, offset)` supplies a raw line item:
       mode "now", offset j   the current value j years back
       mode "fy",  offset k   the fiscal year k years back
+      mode "year", offset j  as "now", with every flow read from the
+                             last fiscal year instead of the trailing
+                             twelve months
+    `basis(name)` says how a line item's current value was built: "TTM",
+    "FY" or "MRQ". It is what lets a formula notice that it has set one
+    line's trailing twelve months against another line's last fiscal
+    year, and read both from the year instead.
     `scalars` are values that exist only now: the price, a momentum
     reading, an uploaded column. `definitions` are named formulas -
     derived line items and criteria - that other formulas may read.
@@ -186,13 +193,20 @@ class Scope:
         raw_names: frozenset[str] | set[str],
         scalars: dict[str, float | None],
         definitions: dict[str, ast.Expression],
+        basis: Callable[[str], str | None] | None = None,
     ) -> None:
         self._lookup = lookup
         self._raw = raw_names
         self._scalars = scalars
         self._definitions = definitions
+        self._basis = basis
         self._memo: dict[tuple[str, str, int], float | None] = {}
+        # The line items each remembered definition read as "now".
+        self._memo_reads: dict[tuple[str, str, int], frozenset[str]] = {}
+        self._reads: set[str] = set()
         self._stack: list[str] = []
+        # Whether the last formula evaluated was read from the fiscal year.
+        self.from_year = False
 
     # ------------------------------------------------------------ names
 
@@ -202,27 +216,35 @@ class Scope:
         if name in self._definitions and not inside_itself:
             key = (name, mode, offset)
             if key in self._memo:
+                self._reads |= self._memo_reads[key]
                 return self._memo[key]
             if name in self._stack:
                 chain = " -> ".join(self._stack + [name])
                 raise FormulaError(f"Circular definition: {chain}.")
             self._stack.append(name)
+            outer, self._reads = self._reads, set()
             try:
                 result = _finite(
                     self._eval(self._definitions[name].body, mode, offset)
                 )
             finally:
                 self._stack.pop()
+                mine, self._reads = self._reads, outer
             if isinstance(result, bool):
                 result = 1.0 if result else 0.0
             self._memo[key] = result
+            self._memo_reads[key] = frozenset(mine)
+            self._reads |= mine
             return result
         # A definition that names itself means the raw line item under
         # it: `gross_profit: coalesce(gross_profit, revenue - cogs)`.
         if name in self._raw:
-            return _finite(self._lookup(name, mode, offset))
+            found = _finite(self._lookup(name, mode, offset))
+            if mode == "now" and found is not None:
+                self._reads.add(name)
+            return found
         if name in self._scalars:
-            if mode == "now" and offset == 0:
+            if mode in ("now", "year") and offset == 0:
                 return _finite(self._scalars[name])
             return None
         raise FormulaError(
@@ -230,11 +252,45 @@ class Scope:
         )
 
     def evaluate(self, tree: ast.Expression) -> float | None:
-        """A whole formula, now. Booleans come back as 1.0 or 0.0."""
-        result = _finite(self._eval(tree.body, "now", 0))
+        """A whole formula, now. Booleans come back as 1.0 or 0.0.
+
+        Some lines are filed once a year. Interest paid is, for most
+        companies, and so is the dividend declared. A formula that read
+        one of those beside a line that is filed every quarter would
+        divide last year's figure by the twelve months to last quarter.
+        Where that would happen the whole formula is read from the last
+        fiscal year instead, so both sides describe the same period.
+        """
+        outer, self._reads = self._reads, set()
+        self.from_year = False
+        try:
+            result = _finite(self._eval(tree.body, "now", 0))
+            if self._mixed(self._reads):
+                result = _finite(self._eval(tree.body, "year", 0))
+                self.from_year = True
+        finally:
+            self._reads = outer
         if isinstance(result, bool):
             return 1.0 if result else 0.0
         return None if result is None else float(result)
+
+    def _test(self, node: ast.AST, mode: str, offset: int):
+        """A condition. What it reads decides which branch is taken and
+        is not part of the figure, so it has no say in which period the
+        figure is read from: debt is checked against the interest on
+        it, and that check being a year old is no reason to read
+        earnings a year old as well."""
+        outer, self._reads = self._reads, set()
+        try:
+            return self._eval(node, mode, offset)
+        finally:
+            self._reads = outer
+
+    def _mixed(self, names: set[str]) -> bool:
+        if self._basis is None:
+            return False
+        bases = {self._basis(name) for name in names}
+        return "TTM" in bases and "FY" in bases
 
     # ------------------------------------------------------- evaluation
 
@@ -296,7 +352,7 @@ class Scope:
                 return True
             return None if any(v is None for v in values) else False
         if isinstance(node, ast.IfExp):
-            test = self._eval(node.test, mode, offset)
+            test = self._test(node.test, mode, offset)
             if test is None:
                 return None
             return self._eval(node.body if test else node.orelse, mode, offset)
@@ -343,7 +399,7 @@ class Scope:
             if name == "fy":
                 return self._eval(expr, "fy", offset + self._window(node, 1, 0))
             if name == "now":
-                return self._eval(expr, "now", offset)
+                return self._eval(expr, "year" if mode == "year" else "now", offset)
             if name == "prev":
                 return self._eval(expr, mode, offset + self._window(node, 1, 1))
             if name == "chg":
@@ -416,7 +472,7 @@ class Scope:
         if name == "if_":
             if len(args) != 3:
                 raise FormulaError("if_() takes a test and two outcomes.")
-            test = self._eval(args[0], mode, offset)
+            test = self._test(args[0], mode, offset)
             if test is None:
                 return None
             return self._eval(args[1] if test else args[2], mode, offset)

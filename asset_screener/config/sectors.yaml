@@ -90,3 +90,80 @@ overrides:
   AMZN: Consumer Discretionary
   TSLA: Consumer Discretionary
   BRK-B: Financials
+  # Found by reading all 500 assignments, 23 December 2026. Each of these
+  # sat in a group it does not compete in: Nike under rubber products,
+  # Thermo Fisher under measuring instruments, pipelines under utilities.
+  RDDT: Communications
+  TTWO: Communications
+  DIS: Communications
+  LYV: Communications
+  TKO: Communications
+  AMCR: Materials
+  SHW: Materials
+  ECL: Materials
+  BALL: Materials
+  CDW: Technology
+  ACN: Technology
+  AKAM: Technology
+  FICO: Technology
+  IT: Technology
+  KEYS: Technology
+  LRCX: Technology
+  TEL: Technology
+  ZBRA: Technology
+  ROP: Technology
+  GLW: Technology
+  CTAS: Industrials
+  FAST: Industrials
+  CPRT: Industrials
+  PCAR: Industrials
+  AOS: Industrials
+  MMM: Industrials
+  HWM: Industrials
+  ADP: Industrials
+  HUBB: Industrials
+  LDOS: Industrials
+  ROK: Industrials
+  VLTO: Industrials
+  VRSK: Industrials
+  VRT: Industrials
+  CASY: Consumer Staples
+  KMB: Consumer Staples
+  DPZ: Consumer Discretionary
+  ABNB: Consumer Discretionary
+  BKNG: Consumer Discretionary
+  CCL: Consumer Discretionary
+  NCLH: Consumer Discretionary
+  RCL: Consumer Discretionary
+  DASH: Consumer Discretionary
+  EBAY: Consumer Discretionary
+  EXPE: Consumer Discretionary
+  GPC: Consumer Discretionary
+  GRMN: Consumer Discretionary
+  LEN: Consumer Discretionary
+  DECK: Consumer Discretionary
+  NKE: Consumer Discretionary
+  TPR: Consumer Discretionary
+  TPL: Energy
+  BKR: Energy
+  KMI: Energy
+  OKE: Energy
+  TRGP: Energy
+  WMB: Energy
+  CPAY: Financials
+  FISV: Financials
+  MCO: Financials
+  MSCI: Financials
+  SPGI: Financials
+  FDS: Financials
+  XYZ: Financials
+  JKHY: Financials
+  CSGP: Real Estate
+  DHR: Health Care
+  A: Health Care
+  ILMN: Health Care
+  MTD: Health Care
+  RVTY: Health Care
+  TMO: Health Care
+  WAT: Health Care
+  VEEV: Health Care

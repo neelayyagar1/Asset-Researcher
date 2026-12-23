@@ -489,3 +489,44 @@ def test_a_fiscal_year_now_is_not_compared_with_twelve_months_a_year_ago():
     f = resolve(rows, C, "1231")
     assert f.current("revenue") == 1000 and f.basis["revenue"] == "FY"
     assert f.current("revenue", 1) is None
+
+
+def test_inventory_filed_only_as_finished_goods_is_still_inventory():
+    # Nike tags no total, only the finished goods that are all it holds.
+    rows = [
+        year_fact("revenue", "Revenues", 2025, 1000),
+        balance("inventory", "InventoryFinishedGoodsNetOfReserves", 2025, 80),
+    ]
+    assert resolve(rows, C, "1231").annual("inventory") == 80
+
+
+def test_a_part_of_inventory_does_not_stand_in_once_the_total_is_filed():
+    rows = [
+        year_fact("revenue", "Revenues", 2025, 1000),
+        balance("inventory", "InventoryNet", 2025, 200),
+        balance("inventory", "InventoryFinishedGoodsNetOfReserves", 2025, 80),
+    ]
+    assert resolve(rows, C, "1231").annual("inventory") == 200
+
+
+def test_inventory_filed_in_parts_is_added_up_only_when_every_part_is_there():
+    whole = [
+        year_fact("revenue", "Revenues", 2025, 1000),
+        balance("inventory", "InventoryFinishedGoodsAndWorkInProcessNetOfReserves", 2025, 70),
+        balance("inventory", "InventoryRawMaterialsAndSuppliesNetOfReserves", 2025, 30),
+    ]
+    assert resolve(whole, C, "1231").annual("inventory") == 100
+    assert resolve(whole[:2], C, "1231").annual("inventory") is None
+
+
+def test_lease_liabilities_are_read_whole_or_from_their_two_halves():
+    halves = [
+        year_fact("revenue", "Revenues", 2025, 1000),
+        balance("operating_lease_liability", "OperatingLeaseLiabilityCurrent", 2025, 10),
+        balance("operating_lease_liability", "OperatingLeaseLiabilityNoncurrent", 2025, 90),
+    ]
+    assert resolve(halves, C, "1231").annual("operating_lease_liability") == 100
+    # The part due within a year is not the liability.
+    assert resolve(halves[:2], C, "1231").annual("operating_lease_liability") is None
+    whole = halves + [balance("operating_lease_liability", "OperatingLeaseLiability", 2025, 100)]
+    assert resolve(whole, C, "1231").annual("operating_lease_liability") == 100

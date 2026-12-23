@@ -88,6 +88,24 @@ def test_initials_and_small_words_survive_the_change_of_case():
     assert ui.display_name("ROYAL CARIBBEAN CRUISES LTD") == "Royal Caribbean Cruises Ltd"
 
 
+def test_names_no_rule_can_get_right_are_listed():
+    assert ui.display_name("KLA CORP") == "KLA Corp"
+    assert ui.display_name("EOG RESOURCES INC") == "EOG Resources Inc"
+    assert ui.display_name("HORTON D R INC /DE/") == "D.R. Horton Inc"
+    assert ui.display_name("MCDONALDS CORP") == "McDonald's Corp"
+    assert ui.display_name("JPMORGAN CHASE & CO") == "JPMorgan Chase & Co"
+    # A listed name is exact. One that only starts the same is not it.
+    assert ui.display_name("KLA CORPORATE HOLDINGS") == "Kla Corporate Holdings"
+
+
+def test_a_figure_read_from_the_fiscal_year_says_so():
+    row = {"label": "Interest coverage", "family": "", "value": "29.7x",
+           "universe": 60, "sector": 55, "neutral": False,
+           "not_applicable": False, "yearly": True}
+    assert "(last fiscal year)" in ui.profile_table([row])
+    assert "(last fiscal year)" not in ui.profile_table([{**row, "yearly": False}])
+
+
 def test_markup_is_one_line_so_markdown_cannot_read_it_as_code():
     markup = ui.stats([("A", "1", "x"), ("B", "2", "")])
     assert "\n" not in markup

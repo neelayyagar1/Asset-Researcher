@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1257 tests, no network, about two minutes. Every fix below was
+1271 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -997,21 +997,50 @@ of combining, Beneish, Altman, return and volatility windows. The
 browser ranking matches Python on the real data: 28 screens, 9,060
 rows, no differences.
 
-**Left as it is, and you may be asked**
+**Fixed the next morning (23 December)**
 
-- **Return on capital ignores operating leases**, so retailers read
-  high (TJX 106%). Fixing it needs a new line from the filings and a
-  rebuild of the data. Said on the Data page.
-- **Some lines are filed once a year** (interest paid, buybacks at
-  some companies). A ratio using one compares last year with the
-  latest twelve months. Said on the Data page.
-- **Company names** come from the SEC in capitals. Most now read
-  properly; a few do not ("Kla Corp", "Eog Resources").
-- **Sectors** are from SEC industry codes, not GICS. Tapestry shows as
-  Materials.
-- **Draft a formula** still fails: the Anthropic key in `.env` is
-  refused (401). It needs a new key from you.
-- **Delete** on a saved screen does not ask first.
+These were first written up as "left as it is". They should not have
+been, and are fixed.
+
+- **Return on capital now counts operating leases** as capital. TJX
+  read 106% and reads 30%; Starbucks 78% to 19%; Chipotle 81% to 19%.
+  285 companies file a lease liability. The data was rebuilt for it.
+- **A ratio never sets twelve months against a fiscal year.** Some
+  lines are filed once a year (interest paid at 180 companies, the
+  dividend declared at 107). A ratio that uses one is now read from
+  the last fiscal year, top and bottom, and the company page marks it
+  "(last fiscal year)". 460 figures are read this way. Waters' gross
+  margin read 77% and is 59%. A line read only to decide something,
+  such as the interest check on debt, does not trigger it.
+- **Company names.** All 500 read through; 76 that no rule gets right
+  are listed in `config/names.yaml` (KLA, EOG, D.R. Horton,
+  McDonald's).
+- **Sectors.** All 500 read through; 74 moved to where they compete
+  (Nike and Tapestry out of Materials, Thermo Fisher and Agilent out
+  of Technology, pipelines out of Utilities). Listed in
+  `config/sectors.yaml`.
+- **Inventory** was blank where a company tags no total. Nike tags
+  only finished goods. 11 companies now have an inventory figure and
+  7 of them inventory days (Nike 110, AutoZone 289, Sysco 29).
+- **Delete** on a saved screen asks first.
+- **Export CSV** clicked in Chrome: 347 rows for 347 ranked companies.
+
+Checked again after the rebuild: the browser ranking matches Python on
+28 screens, 9,088 rows, no differences.
+
+**Still open**
+
+- **Draft a formula** fails because of the key in `.env`. It does not
+  start `sk-ant-api03-` as an API key does, and the API answers
+  "invalid x-api-key". Paste a key from console.anthropic.com into
+  `.env` as `ANTHROPIC_API_KEY`. Nothing else in the screen uses it.
+- **Lease interest is not added back to profit** in return on capital,
+  so it reads a little low for heavy renters. The filings do not state
+  it as a line.
+- **Seven companies still have no inventory figure** (Kroger, Ulta,
+  McCormick, Freeport, Newmont, EMCOR, NVR). Each files it only under
+  its own tag or in parts that do not add to a whole.
+- **Sectors are still ours, not GICS**, which is licensed.
 
 ## Running it
 
@@ -1320,7 +1349,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 384 tests on the screen, no network, in the main suite. The
+- 398 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

@@ -8,7 +8,11 @@ things that look like they could not possibly contain markup.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from html import escape
+from pathlib import Path
+
+import yaml
 
 from asset_screener.ui import charts, fmt
 
@@ -51,11 +55,21 @@ def _is_initials(word: str) -> bool:
     )
 
 
+@lru_cache(maxsize=1)
+def _listed_names() -> dict[str, str]:
+    """The names the rule below gets wrong. See `config/names.yaml`."""
+    path = Path(__file__).parent.parent / "config" / "names.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["names"]
+
+
 def display_name(name: str) -> str:
     """An EDGAR conformed name, made fit to print."""
     # The state or "NEW" EDGAR appends: /DE/, /DE, / MA, \\DE\\, or a
     # slash with nothing after it.
     cleaned = re.sub(r"\s*[/\\]\s*\w*\s*[/\\]?\s*$", "", name).strip()
+    listed = _listed_names().get(cleaned.upper())
+    if listed:
+        return listed
     shouting = cleaned.isupper()
     words = []
     for position, word in enumerate(cleaned.split()):
@@ -402,6 +416,8 @@ def profile_table(rows: list[dict]) -> str:
             )
             continue
         tag = ' <span class="quiet">(position only)</span>' if r["neutral"] else ""
+        if r.get("yearly"):
+            tag += ' <span class="quiet">(last fiscal year)</span>'
         body.append(
             f'<tr><td>{_t(r["label"])}{tag}{group}</td>'
             f'<td class="num">{_t(r["value"])}</td>'
