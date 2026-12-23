@@ -240,7 +240,12 @@ class Scope:
 
     def _eval(self, node: ast.AST, mode: str, offset: int):
         if isinstance(node, ast.Constant):
-            return node.value
+            # As a float, always. A whole number of any length is legal
+            # Python and overflows the first time it meets a float.
+            try:
+                return _finite(float(node.value))
+            except OverflowError:
+                return None
         if isinstance(node, ast.Name):
             return self.value(node.id, mode, offset)
         if isinstance(node, ast.UnaryOp):

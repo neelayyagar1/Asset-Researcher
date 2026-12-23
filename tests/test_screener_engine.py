@@ -512,3 +512,110 @@ def test_gross_margin_is_not_reported_for_a_utility():
     assert panel.values["gross_margin"]["UTIL"] is None
     assert "UTIL" in panel.not_applicable["gross_margin"]
     assert panel.values["operating_margin"]["UTIL"] == pytest.approx(0.20)
+
+
+# ------------------------------------------------- figures that mean nothing
+
+def _with(facts, replaced: dict):
+    """The company, with some line items restated year by year.
+    `replaced`: metric -> (tag, {year: value}); a balance if the metric
+    is one in the factory, a year's flow otherwise."""
+    from tests.screener_factory import balance, year_fact
+
+    stocks = {"total_equity", "total_assets", "cash"}
+    kept = [f for f in facts if f.metric not in replaced]
+    for metric, (tag, by_year) in replaced.items():
+        make = balance if metric in stocks else year_fact
+        kept += [make(metric, tag, year, value) for year, value in by_year.items()]
+    return kept
+
+
+def test_a_return_on_equity_that_has_just_turned_positive_is_not_reported():
+    """HP's equity went from -$346m to $527m. The average of the two
+    was $90m and the return on it 2,680%."""
+    years = range(2019, 2026)
+    facts = _with(growing_company(0.0), {
+        "total_equity": ("StockholdersEquity",
+                         {y: (527 if y == 2025 else -346) for y in years}),
+    })
+    assert _value(facts, "roe", ) is None
+
+
+def test_a_return_on_a_sliver_of_equity_is_not_reported_either():
+    facts = _with(growing_company(0.0), {
+        "total_equity": ("StockholdersEquity", {y: 40 for y in range(2019, 2026)}),
+    })
+    # 40 of equity under 2,000 of assets: two percent.
+    assert _value(facts, "roe") is None
+    assert _value(growing_company(0.0), "roe") == pytest.approx(0.152)
+
+
+def test_an_acquisition_that_brought_cash_in_deployed_none():
+    """Capital One bought Discover for shares and the cash that came
+    with it made the line -$16.5bn: an acquisition share of -69%. A
+    share of the cash deployed is never below zero."""
+    tag = "PaymentsToAcquireBusinessesNetOfCashAcquired"
+    quiet = _with(growing_company(0.0), {
+        "acquisitions": (tag, {y: 0 for y in range(2019, 2026)}),
+    })
+    bought_for_shares = _with(growing_company(0.0), {
+        "acquisitions": (tag, {y: (-500 if y == 2025 else 0) for y in range(2019, 2026)}),
+    })
+    assert _value(quiet, "acquisition_share") == 0
+    assert _value(bought_for_shares, "acquisition_share") == 0
+    paid = _with(growing_company(0.0), {
+        "acquisitions": (tag, {y: (300 if y == 2025 else 0) for y in range(2019, 2026)}),
+    })
+    # 300 of acquisitions beside five years of 60 of capex.
+    assert _value(paid, "acquisition_share") == pytest.approx(0.5)
+
+
+def test_days_of_inventory_and_payables_are_not_reported_for_a_utility():
+    """What a utility tags as cost of revenue is its fuel. CenterPoint's
+    fell to $2m after it sold its gas business, and its payables were
+    220,460 days of it."""
+    panel = build_panel(store_with({
+        "UTIL": {"facts": growing_company(0.0), "price": 10.0, "sector": "Utilities"},
+        "OIL": {"facts": growing_company(0.0), "price": 10.0, "sector": "Energy"},
+        "TECH": {"facts": growing_company(0.0), "price": 10.0, "sector": "Technology"},
+    }), LIBRARY, as_of="2026-03-01")
+    for criterion in ("dio", "dio_change", "inventory_vs_cogs", "dpo_change",
+                      "cash_conversion_cycle", "ccc_change"):
+        assert panel.values[criterion]["TECH"] is not None, criterion
+        assert "UTIL" in panel.not_applicable[criterion], criterion
+        assert "OIL" in panel.not_applicable[criterion], criterion
+    assert panel.values["dso"]["UTIL"] is not None
+
+
+def test_an_amended_8k_is_the_same_event_as_the_report_it_amends():
+    """Apple's 8-K/A of September 2026 repeats item 5.02 of the April
+    report it amends. One officer change, counted twice."""
+    today = date(2026, 12, 1)
+    counts = _event_counts([
+        FilingRow("a1", "8-K", "2026-04-20", period="2026-04-17", items="5.02"),
+        FilingRow("a2", "8-K/A", "2026-09-01", period="2026-04-17", items="5.02"),
+        FilingRow("a3", "8-K", "2026-10-05", period="2026-10-01", items="5.02,9.01"),
+    ], "2015-01-01", today)
+    assert counts["officer_changes_1y"] == 2
+
+
+def test_five_year_share_growth_reads_through_a_split():
+    """The suspect that started it: a five-for-one split in the last
+    year, a count that is flat, and a "change" of 38% a year."""
+    from tests.screener_factory import year_fact
+
+    tag = "WeightedAverageNumberOfDilutedSharesOutstanding"
+    facts = [f for f in growing_company(0.0)
+             if f.metric not in ("shares_diluted", "eps_diluted")]
+    for year in range(2019, 2025):
+        facts += [year_fact("shares_diluted", tag, year, 100),
+                  year_fact("eps_diluted", "EarningsPerShareDiluted", year, 1.52)]
+    after = {"filed": "2026-02-14", "accn": "k2025"}
+    for year in (2023, 2024, 2025):
+        facts += [year_fact("shares_diluted", tag, year, 500, **after),
+                  year_fact("eps_diluted", "EarningsPerShareDiluted", year, 0.304, **after)]
+    panel = build_panel(store_with({"T": {"facts": facts, "price": 10.0}}),
+                        LIBRARY, as_of="2026-03-01")
+    assert panel.values["share_count_cagr_5y"]["T"] == pytest.approx(0.0)
+    assert panel.values["eps_cagr_5y"]["T"] == pytest.approx(0.0)
+    assert panel.values["book_value_growth_5y"]["T"] == pytest.approx(0.0)

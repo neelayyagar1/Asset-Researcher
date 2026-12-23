@@ -264,10 +264,13 @@ def _event_counts(
         return {item.strip() for item in filing.items.split(",") if item.strip()}
 
     def count_item(item: str, since: str) -> float:
-        return float(sum(
-            1 for f in filings
+        # An 8-K/A repeats the items of the report it amends and carries
+        # the same report date. One event, however often it is amended.
+        events = {
+            f.period or f.accn for f in filings
             if f.form.startswith("8-K") and f.filed >= since and item in items(f)
-        ))
+        }
+        return float(len(events))
 
     late = float(sum(
         1 for f in filings

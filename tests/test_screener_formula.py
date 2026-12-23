@@ -204,3 +204,9 @@ def test_names_in_lists_inputs_and_not_functions():
     assert names_in(parse("avg(margin, 3) + price / pos(cost)")) == {
         "margin", "price", "cost",
     }
+
+
+def test_a_number_too_long_to_be_a_figure_is_missing_not_a_crash():
+    huge = "9" * 400
+    for text in (f"{huge} / 3", f"{huge} - 0.5", f"sqrt({huge})", f"revenue * {huge}"):
+        assert scope().evaluate(parse(text)) is None

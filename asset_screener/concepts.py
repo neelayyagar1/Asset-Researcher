@@ -36,6 +36,11 @@ class Concept:
     # a value: a broader or rougher statement of the same line.
     fallbacks: tuple[str, ...] = ()
 
+    # Tags that state one part of the line. They are read like any
+    # other - a landlord's rent is its revenue - but a part being filed
+    # is no reason to pass over a fallback that states the whole.
+    parts: tuple[str, ...] = ()
+
     @property
     def stored_tags(self) -> tuple[str, ...]:
         """Every tag the item can be read from, alone or as part of a sum."""
@@ -73,6 +78,7 @@ def load_concepts() -> dict[str, Concept]:
             taxonomy=spec.get("taxonomy", "us-gaap"),
             sums=sums,
             fallbacks=tuple(spec.get("fallbacks", ())),
+            parts=tuple(spec.get("parts", ())),
             magnitude=bool(spec.get("magnitude", False)),
         )
     return out

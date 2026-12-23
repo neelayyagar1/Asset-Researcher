@@ -317,3 +317,25 @@ def test_a_geometric_mean_of_z_scores_is_refused_in_words():
         Recipe.from_dict({"combine": "geometric", "method": "zscore"})
     with pytest.raises(RecipeError):
         Recipe.from_dict({"combine": "product"})
+
+
+def test_a_coverage_floor_that_is_not_a_number_is_refused():
+    """NaN survives a clamp, and then switches the floor off."""
+    for bad in (float("nan"), float("inf"), "nan"):
+        with pytest.raises(RecipeError):
+            Recipe.from_dict({"picks": [], "min_coverage": bad})
+    with pytest.raises(RecipeError):
+        Recipe.from_dict({"filters": [
+            {"criterion": "x", "op": ">", "value": float("nan")}]})
+
+
+@pytest.mark.parametrize("version", ["1", None, True, [1]])
+def test_a_screen_file_with_a_version_that_is_not_a_number_is_refused(version):
+    with pytest.raises(RecipeError):
+        Recipe.from_dict({"version": version, "picks": []})
+
+
+def test_a_share_is_printed_with_halves_rounded_up_like_the_browser_does():
+    from asset_screener.scoring import _percent
+
+    assert [_percent(x) for x in (1 / 8, 5 / 8, 2 / 3, 0.2)] == ["13%", "63%", "67%", "20%"]

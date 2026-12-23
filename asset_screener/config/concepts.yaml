@@ -60,6 +60,13 @@ items:
     # without the tax is not filed.
     fallbacks:
       - RevenueFromContractWithCustomerIncludingAssessedTax
+    # Lease income is the whole of a landlord's revenue and a sliver of
+    # anyone else's. Norwegian Cruise Line tagged $173,000 of it in 2020
+    # beside $1.28bn of revenue under the with-tax tag, and the fallback
+    # stood down for the sliver: five-year revenue growth of 793% a year.
+    parts:
+      - OperatingLeaseLeaseIncome
+      - OperatingLeasesIncomeStatementLeaseRevenue
   cogs:
     label: Cost of revenue
     kind: flow
@@ -94,6 +101,9 @@ items:
     label: Interest expense
     kind: flow
     unit: USD
+    # An expense, and so a positive number. Disney has filed it negative
+    # since 2021, which left its interest cover blank.
+    magnitude: true
     tags:
       - InterestExpense
       - InterestExpenseNonoperating
@@ -238,6 +248,8 @@ items:
     label: Goodwill impairment
     kind: flow
     unit: USD
+    # A loss, filed as its size. Cummins signed its 2025 one negative.
+    magnitude: true
     tags: [GoodwillImpairmentLoss]
 
   # --------------------------------------------------------- balance sheet

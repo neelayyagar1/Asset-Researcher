@@ -31,7 +31,9 @@ usable and a blend of periods labelled as current is not.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+import statistics
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 from asset_screener.concepts import Concept
@@ -43,6 +45,9 @@ from asset_screener.store import FactRow
 # within a tolerance rather than by subtracting 365 days and hoping.
 _PERIOD_TOLERANCE_DAYS = 12
 _STALE_BALANCE_DAYS = 130
+# Three quarters past a year-end is as stale as a fiscal year gets
+# before the next one is filed; fifteen months allows for a long year.
+_STALE_YEAR_DAYS = 460
 # A year whose figure a later filing moved by more than this was recast,
 # not corrected: a spin-off, a merger of entities, a new standard.
 _RESTATED = 0.05
@@ -52,6 +57,16 @@ _RESTATED = 0.05
 _ANCHORS = ("revenue", "net_income", "operating_cash_flow")
 
 _ANNUAL_FORMS = ("10-K", "20-F", "40-F")
+
+# Shares are filed in units, and now and then in thousands or millions
+# by mistake. Nothing else moves a count a thousandfold.
+_UNIT_SLIPS = (1e3, 1e6, 1e-3, 1e-6)
+# A restated share count this far from the first is a new share basis -
+# a split, a stock dividend, a reverse split - and not a correction.
+_NEW_BASIS = 1.15
+# And one this far is not a split either. A filer that was a shell with
+# a thousand shares before a merger restates its count 600,000-fold.
+_NO_SPLIT = 300
 
 
 def _days_between(a: str, b: str) -> int:
@@ -160,10 +175,12 @@ def _pick(concept: Concept, per_tag: dict[str, float]) -> float | None:
 
 def _pick_signed(concept: Concept, per_tag: dict[str, float]) -> float | None:
     value = _pick_main(concept, per_tag)
-    if value is None:
-        for tag in concept.fallbacks:
-            if tag in per_tag:
-                return per_tag[tag]
+    # A fallback stands down for the whole line, not for a part of it.
+    if any(tag in per_tag for tag in concept.tags if tag not in concept.parts):
+        return value
+    for tag in concept.fallbacks:
+        if tag in per_tag:
+            return per_tag[tag] if value is None else max(value, per_tag[tag])
     return value
 
 
@@ -184,6 +201,200 @@ def _pick_main(concept: Concept, per_tag: dict[str, float]) -> float | None:
     return None
 
 
+# ------------------------------------------------------- one share basis
+#
+# A share count, and anything per share, is stated on the basis of the
+# filing that carries it. After a five-for-one split the next annual
+# report restates the two years beside the new one and no filing ever
+# restates the years before those, so a six-year history is three years
+# of new shares and three of old. ServiceNow's count "grew 39% a year"
+# and KLA's 53%; every per-share growth rate had the same fault in the
+# other direction. The facts say when the basis changed and by how
+# much - the same period, filed twice, a multiple apart - and everything
+# filed before that is moved onto the basis in use now.
+#
+# Units come first, because a count in millions looks like a split of a
+# million for one. McDonald's has tagged its weighted average as 716.4
+# since 2024 and as 750,100,000 before, which was a share count falling
+# 94% a year.
+
+def _same(a: float, b: float) -> bool:
+    """Within a factor of two, either way."""
+    return a > 0 and b > 0 and 0.5 < a / b < 2
+
+
+class _AsFiled:
+    """One line item, period by period, as each filing knew it."""
+
+    def __init__(self, rows: list[FactRow], concept: Concept) -> None:
+        self.concept = concept
+        self.versions: dict[tuple[str, str], list[FactRow]] = {}
+        for row in rows:
+            if row.metric == concept.name:
+                self.versions.setdefault((row.start, row.end), []).append(row)
+
+    def rows_at(self, like: FactRow) -> dict[str, FactRow]:
+        """Tag -> the row standing for `like`'s period when it was filed."""
+        held: dict[str, FactRow] = {}
+        for row in self.versions.get((like.start, like.end), ()):
+            if (row.filed, row.accn) > (like.filed, like.accn):
+                continue
+            kept = held.get(row.tag)
+            if kept is None or (row.filed, row.accn) > (kept.filed, kept.accn):
+                held[row.tag] = row
+        return held
+
+    def at(self, like: FactRow) -> float | None:
+        return _pick(
+            self.concept, {t: r.value for t, r in self.rows_at(like).items()}
+        )
+
+
+def _in_units(rows: list[FactRow], concepts: dict[str, Concept]) -> list[FactRow]:
+    """Counts and EPS tagged in thousands or millions, put back in units.
+
+    Shares times EPS is net income. Where the product is out by a
+    thousand or a million, one of the two was tagged in the wrong units,
+    and which one is settled by the company's other share counts: the
+    ones that do agree with their own net income and EPS. A count far
+    from those is the slip; a count in line with them leaves the EPS.
+    Bloom Energy filed a nine-month loss of $380 a share that way, and
+    Waters a share count of 82 billion.
+
+    With no count that agrees there is nothing to judge by, and nothing
+    is changed. A count with no EPS beside it cannot be judged either,
+    and one far out of line with the rest is left out, not repaired.
+    """
+    count, income, eps = (
+        concepts.get(name) for name in ("shares_diluted", "net_income", "eps_diluted")
+    )
+    if count is None or income is None or eps is None:
+        return rows
+    incomes, per_share = _AsFiled(rows, income), _AsFiled(rows, eps)
+
+    def implied(row: FactRow) -> float | None:
+        earned, each = incomes.at(row), per_share.at(row)
+        if earned is None or not each or earned / each <= 0:
+            return None
+        return earned / each
+
+    counts = [row for row in rows if row.metric == count.name and row.value > 0]
+    agreed = [
+        row.value for row in counts
+        if (says := implied(row)) is not None and _same(row.value, says)
+    ]
+    if not agreed:
+        return rows
+    usual = statistics.median(agreed)
+    scale: dict[FactRow, float] = {}
+    unreadable: set[FactRow] = set()
+    for row in counts:
+        says = implied(row)
+        if says is None:
+            # No EPS filed beside it, so nothing says which way it is
+            # out. Hundreds of times from the counts that are confirmed,
+            # it is not one of them: ConocoPhillips in thousands in
+            # 2018, or the thousand shares of the shell that became
+            # Paramount Skydance. Left out rather than guessed at.
+            if not 1 / _NO_SPLIT < row.value / usual < _NO_SPLIT:
+                unreadable.add(row)
+            continue
+        for slip in _UNIT_SLIPS:
+            if not _same(row.value * slip, says):
+                continue
+            off_now = abs(math.log(row.value / usual))
+            off_then = abs(math.log(row.value * slip / usual))
+            if off_then < off_now:
+                scale[row] = slip
+            else:
+                for each in per_share.rows_at(row).values():
+                    scale[each] = slip
+    return [
+        replace(row, value=row.value * scale[row]) if row in scale else row
+        for row in rows if row not in unreadable
+    ]
+
+
+def _basis_changes(
+    rows: list[FactRow], concepts: dict[str, Concept]
+) -> list[tuple[str, float]]:
+    """(the first filing on a new share basis, new shares per old share).
+
+    Read from the weighted-average counts: a period whose count a later
+    filing restated by more than a correction would, with its EPS moved
+    the other way by the same factor. The second half is what tells a
+    split from a recast. EchoStar's count rose 3.7 times when it was
+    combined with DISH and its EPS rose with it: a different company,
+    not the same one in smaller pieces, and its history is left alone.
+
+    One split is seen many times - in the annual report, then in each
+    quarter's comparative for a year - so a restatement already
+    explained by a change found between its two filings is not a second
+    split.
+    """
+    eps = concepts.get("eps_diluted")
+    if eps is None:
+        return []
+    per_share = _AsFiled(rows, eps)
+    versions: dict[tuple[str, str, str, str], list[FactRow]] = {}
+    for row in rows:
+        concept = concepts.get(row.metric)
+        if concept is None or concept.unit != "shares" or concept.kind != "average":
+            continue
+        if row.value > 0:
+            versions.setdefault((row.metric, row.tag, row.start, row.end), []).append(row)
+    restated: dict[str, list[tuple[str, float]]] = {}
+    for held in versions.values():
+        held.sort(key=lambda row: (row.filed, row.accn))
+        for before, after in zip(held, held[1:]):
+            ratio = after.value / before.value
+            was, now = per_share.at(before), per_share.at(after)
+            # A filer that tags no EPS for the period gives nothing to
+            # check against, and its restated count is taken as read.
+            if was and now and not 1 / _NEW_BASIS < ratio * now / was < _NEW_BASIS:
+                continue
+            restated.setdefault(after.filed, []).append((before.filed, ratio))
+    changes: list[tuple[str, float]] = []
+    for filed in sorted(restated):
+        unexplained = []
+        for before, ratio in restated[filed]:
+            for when, factor in changes:
+                if before < when <= filed:
+                    ratio /= factor
+            if _NEW_BASIS <= max(ratio, 1 / ratio) < _NO_SPLIT:
+                unexplained.append(ratio)
+        if unexplained:
+            # The lower middle one: a ratio that was filed, where the
+            # mean of two would be one that was not.
+            changes.append((filed, statistics.median_low(unexplained)))
+    return changes
+
+
+def _on_one_share_basis(
+    rows: list[FactRow], concepts: dict[str, Concept]
+) -> list[FactRow]:
+    """Every count and per-share figure on the share basis in use now."""
+    rows = _in_units(rows, concepts)
+    changes = _basis_changes(rows, concepts)
+    if not changes:
+        return rows
+    out: list[FactRow] = []
+    for row in rows:
+        concept = concepts.get(row.metric)
+        unit = concept.unit if concept else ""
+        if unit not in ("shares", "USD/shares"):
+            out.append(row)
+            continue
+        since = math.prod(factor for when, factor in changes if row.filed < when)
+        if since == 1:
+            out.append(row)
+        elif unit == "shares":
+            out.append(replace(row, value=row.value * since))
+        else:
+            out.append(replace(row, value=row.value / since))
+    return out
+
+
 def _fiscal_year_ends(
     facts: _Facts, concepts: dict[str, Concept], fiscal_year_end: str
 ) -> list[str]:
@@ -194,14 +405,20 @@ def _fiscal_year_ends(
             continue
         if not is_annual(row.start, row.end):
             continue
-        # Either the filing says it is an annual report, or the period
-        # ends where the filer's fiscal year does. The second arm exists
-        # because a value is stored under the FIRST filing that carried
-        # it, and that is occasionally an 8-K; the first arm because a
-        # filer that changed its year-end has history the current
-        # year-end does not describe.
-        if row.form.startswith(_ANNUAL_FORMS) or _matches_year_end(
-            row.end, fiscal_year_end
+        # Either the period ends where the filer's fiscal year does, or
+        # an annual report states one of the three top lines for it.
+        # The first arm exists because a value is stored under the
+        # FIRST filing that carried it, and that is occasionally an
+        # 8-K; the second because a filer that changed its year-end has
+        # history the current year-end does not describe.
+        #
+        # The second arm is for the top lines only. Any other line can
+        # carry a twelve-month figure that is not a fiscal year: TE
+        # Connectivity tags the dividends approved from one March to
+        # the next, in a 10-K, and every other "year" in its history
+        # ended in March.
+        if _matches_year_end(row.end, fiscal_year_end) or (
+            row.metric in _ANCHORS and row.form.startswith(_ANNUAL_FORMS)
         ):
             ends.add(row.end)
     ordered = sorted(ends)
@@ -293,6 +510,12 @@ def _nearest(candidates: list[str], target: str) -> str | None:
     return best
 
 
+def _last_year(year_ends: list[str], anchor: str) -> str | None:
+    """The latest fiscal year complete at a period end."""
+    done = [end for end in year_ends if end <= anchor]
+    return done[-1] if done else None
+
+
 def _trailing_twelve_months(
     facts: _Facts,
     concept: Concept,
@@ -305,6 +528,13 @@ def _trailing_twelve_months(
     if not done:
         return None, ""
     last_year = done[-1]
+    # A fiscal year can stand in for the trailing twelve months while it
+    # is the latest one. Further back than this a year is missing in
+    # between - Ferguson moved its year-end and Skydance is a new filer
+    # - and "now" and "a year ago" were both the same old year: revenue
+    # growth of exactly 0.0%.
+    if _days_between(last_year, anchor) > _STALE_YEAR_DAYS:
+        return None, ""
     if last_year == anchor:
         return _annual_value(facts, concept, anchor), "FY"
     if len(done) >= 2 and prior_anchor is not None:
@@ -441,7 +671,7 @@ def resolve(
     fiscal_year_end: str = "",
 ) -> Fundamentals:
     """Build the annual and current views from as-of facts."""
-    facts = _Facts(rows)
+    facts = _Facts(_on_one_share_basis(rows, concepts))
     out = Fundamentals()
     out.fiscal_year_ends = _fiscal_year_ends(facts, concepts, fiscal_year_end)
 
@@ -479,11 +709,16 @@ def resolve(
                 value, basis = _trailing_twelve_months(
                     facts, concept, anchor, out.fiscal_year_ends, prior
                 )
-                # Twelve months to September against a calendar year is
-                # not a year's change. Where today's figure is trailing
-                # and the year-ago one could only be a fiscal year, the
-                # year-ago figure is left out and growth is blank.
-                if years_back == 1 and basis == "FY" and out.basis.get(concept.name) == "TTM":
+                # Twelve months to September against a fiscal year is
+                # not a year's change, whichever of the two is today's.
+                # Where the year-ago figure could not be built the way
+                # today's was, it is left out and growth is blank.
+                if years_back == 1 and basis != out.basis.get(concept.name, basis):
+                    value = None
+                # Nor is one fiscal year against itself.
+                if years_back == 1 and basis == "FY" and _last_year(
+                    out.fiscal_year_ends, anchor
+                ) == _last_year(out.fiscal_year_ends, out.anchors[0]):
                     value = None
             elif concept.kind == "average":
                 value = _latest_average(facts, concept, anchor)

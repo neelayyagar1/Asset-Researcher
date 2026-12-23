@@ -23,6 +23,7 @@ class Holdings:
     unknown: list[str] = field(default_factory=list)   # not in the universe
     rejected: list[str] = field(default_factory=list)  # not a ticker at all
     unpriced: list[str] = field(default_factory=list)  # shares, and no price
+    short: list[str] = field(default_factory=list)     # a negative size
 
 
 def normalise_ticker(raw: str) -> str:
@@ -76,6 +77,15 @@ def parse_holdings(
             if ticker not in out.unknown:
                 out.unknown.append(ticker)
             return
+        if size is not None and size < 0:
+            # A short is not a smaller long. Reading -50 as 50 scored a
+            # book as owning what it was betting against.
+            if ticker not in out.short:
+                out.short.append(ticker)
+            return
+        if size == 0:
+            # Written down as nothing held. Not the same as unsized.
+            return
         if ticker in sizes:
             # The same name twice is one position.
             if sizes[ticker] is not None and size is not None:
@@ -83,10 +93,14 @@ def parse_holdings(
             return
         sizes[ticker] = abs(size) if size is not None else None
 
-    # "1,250" is one number. A comma between a digit and exactly three
-    # more is a thousands separator, not a divider between positions.
-    joined = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
-    tokens = [t for t in re.split(r"[,;\s]+", joined) if t]
+    # "1,250" is one number - but only where the number does not itself
+    # follow a comma. In "AAPL,5,340" the commas divide columns, and
+    # joining them read five shares at $340 as 5,340 shares.
+    joined = re.sub(
+        r"(?<![,\d.])\d{1,3}(?:,\d{3})+(?![\d])",
+        lambda m: m.group(0).replace(",", ""), text,
+    )
+    tokens = [t for t in re.split(r'[,;\s"]+', joined) if t]
     pending: str | None = None
     pending_size: float | None = None
     for token in tokens[: MAX_HOLDINGS * 2]:
@@ -97,6 +111,14 @@ def parse_holdings(
             continue
         bare = token.upper().lstrip("$")
         if bare in ("TICKER", "SYMBOL", "WEIGHT", "SHARES", "VALUE", "#"):
+            continue
+        if (
+            pending is not None and pending_size is None
+            and pending not in universe and re.fullmatch(r"[A-Z]{1,2}", bare)
+            and f"{pending}-{bare}" in universe
+        ):
+            # "BRK B": a share class written after a space.
+            pending = f"{pending}-{bare}"
             continue
         if pending is not None:
             take(pending, pending_size)

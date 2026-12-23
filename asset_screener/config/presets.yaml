@@ -55,7 +55,7 @@ presets:
       - {criterion: interest_coverage, weight: 10}
       - {criterion: cash_backing, weight: 15}
   - name: Short candidates
-    description: Reported profit running ahead of cash, on several measures at once. Ranked so the MOST suspect come first.
+    description: Reported profit running ahead of cash, on several measures at once. The most suspect come first.
     within_sector: false
     picks:
       - {criterion: accruals, weight: 20, better: higher}

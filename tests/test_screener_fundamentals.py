@@ -7,6 +7,8 @@ date, and every test of it states the three numbers.
 
 from __future__ import annotations
 
+import pytest
+
 from asset_screener.concepts import load_concepts
 from asset_screener.fundamentals import resolve
 from tests.screener_factory import balance, fact, year_fact
@@ -247,3 +249,243 @@ def test_a_year_under_one_tag_and_quarters_under_another_still_make_twelve_month
     f = resolve(rows, C, "1231")
     assert f.current("revenue") == 33670 + 27293 - 25134
     assert f.basis["revenue"] == "TTM"
+
+
+# ------------------------------------------------------- one share basis
+
+DILUTED = "WeightedAverageNumberOfDilutedSharesOutstanding"
+EPS = "EarningsPerShareDiluted"
+
+
+def _five_for_one_split():
+    """Four years on the old shares, then a 10-K for 2025 that states
+    2025 on the new ones and restates 2024 and 2023 beside it - and
+    nothing earlier, as no filing ever does."""
+    rows = []
+    for year in (2021, 2022, 2023, 2024):
+        rows += [
+            year_fact("net_income", "NetIncomeLoss", year, 1000),
+            year_fact("shares_diluted", DILUTED, year, 100),
+            year_fact("eps_diluted", EPS, year, 10.0),
+            year_fact("dps", "CommonStockDividendsPerShareDeclared", year, 5.0),
+        ]
+    after = {"filed": "2026-02-14", "accn": "k2025"}
+    rows += [
+        year_fact("net_income", "NetIncomeLoss", 2025, 1000),
+        year_fact("shares_diluted", DILUTED, 2025, 500, **after),
+        year_fact("eps_diluted", EPS, 2025, 2.0, **after),
+        year_fact("dps", "CommonStockDividendsPerShareDeclared", 2025, 1.0, **after),
+    ]
+    for year in (2023, 2024):
+        rows += [
+            year_fact("shares_diluted", DILUTED, year, 500, **after),
+            year_fact("eps_diluted", EPS, year, 2.0, **after),
+            year_fact("dps", "CommonStockDividendsPerShareDeclared", year, 1.0, **after),
+        ]
+    return rows
+
+
+def test_years_filed_before_a_split_are_put_on_the_shares_in_use_now():
+    """ServiceNow split five for one in December 2025. Its 10-K restated
+    2024 and 2023 and left 2020 as filed, so the share count "grew 39% a
+    year" for five years. The count was flat."""
+    f = resolve(_five_for_one_split(), C, "1231")
+    assert [v for _, v in f.annual_series("shares_diluted")] == [500] * 5
+    assert f.annual("shares_diluted", 4) == 500
+
+
+def test_per_share_figures_move_the_other_way():
+    f = resolve(_five_for_one_split(), C, "1231")
+    assert [v for _, v in f.annual_series("eps_diluted")] == [2.0] * 5
+    assert f.annual("dps", 4) == 1.0
+
+
+def test_a_split_seen_again_in_a_later_filing_is_counted_once():
+    """The annual report restates two years; the next year's 10-Q
+    restates last year's quarter by the same factor. One split."""
+    rows = _five_for_one_split() + [
+        fact("shares_diluted", DILUTED, "2025-03-31", 100, start="2025-01-01", form="10-Q"),
+        fact("shares_diluted", DILUTED, "2025-03-31", 500, start="2025-01-01",
+             form="10-Q", filed="2026-05-01"),
+        fact("eps_diluted", EPS, "2025-03-31", 2.5, start="2025-01-01", form="10-Q"),
+        fact("eps_diluted", EPS, "2025-03-31", 0.5, start="2025-01-01",
+             form="10-Q", filed="2026-05-01"),
+    ]
+    assert resolve(rows, C, "1231").annual("shares_diluted", 4) == 500
+
+
+def test_a_company_recast_is_not_a_split():
+    """EchoStar's share count rose 3.7 times when it was combined with
+    DISH, and its EPS rose with it. A split moves the two in opposite
+    directions; this was a different company, and the years before it
+    are left as they were filed."""
+    rows = []
+    for year in (2021, 2022, 2023):
+        rows += [
+            year_fact("shares_diluted", DILUTED, year, 84),
+            year_fact("eps_diluted", EPS, year, 2.0),
+        ]
+    after = {"filed": "2025-02-14", "accn": "k2024"}
+    rows += [
+        year_fact("shares_diluted", DILUTED, 2024, 310, **after),
+        year_fact("eps_diluted", EPS, 2024, 8.0, **after),
+        year_fact("shares_diluted", DILUTED, 2023, 308, **after),
+        year_fact("eps_diluted", EPS, 2023, 8.0, **after),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("shares_diluted", 3) == 84
+    assert f.annual("eps_diluted", 3) == 2.0
+
+
+def test_a_share_count_tagged_in_millions_is_put_back_in_units():
+    """McDonald's tagged 750,100,000 shares for 2020 and 716.4 for
+    2025: a share count falling 94% a year. Net income over EPS says
+    which of the two is in the wrong units."""
+    rows = []
+    for year, count in ((2023, 750e6), (2024, 730.0), (2025, 716.4)):
+        shares = count if count > 1e6 else count * 1e6
+        rows += [
+            year_fact("net_income", "NetIncomeLoss", year, 10 * shares),
+            year_fact("eps_diluted", EPS, year, 10.0),
+            year_fact("shares_diluted", DILUTED, year, count),
+        ]
+    f = resolve(rows, C, "1231")
+    assert [v for _, v in f.annual_series("shares_diluted")] == [750e6, 730e6, 716.4e6]
+    assert f.annual("eps_diluted") == 10.0
+
+
+def test_where_the_count_is_in_line_it_is_the_eps_that_slipped():
+    """Bloom Energy filed a nine-month loss of $380 a share. Its share
+    count for the period matched every other one it had filed, so the
+    count stands and the EPS is the figure out by a thousand."""
+    rows = []
+    for year, eps in ((2023, -0.40), (2024, -0.39), (2025, -380.0)):
+        rows += [
+            year_fact("net_income", "NetIncomeLoss", year, -88e6),
+            year_fact("shares_diluted", DILUTED, year, 230e6),
+            year_fact("eps_diluted", EPS, year, eps),
+        ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("eps_diluted") == pytest.approx(-0.38)
+    assert f.annual("shares_diluted") == 230e6
+
+
+def test_a_count_far_from_the_rest_with_nothing_to_check_it_is_left_out():
+    """ConocoPhillips filed 2018 in thousands and no EPS beside it.
+    Nothing says the figure is a thousand out rather than a different
+    company's, so it is not repaired and not used."""
+    rows = []
+    for year in (2023, 2024, 2025):
+        rows += [
+            year_fact("net_income", "NetIncomeLoss", year, 12e9),
+            year_fact("shares_diluted", DILUTED, year, 1.2e9),
+            year_fact("eps_diluted", EPS, year, 10.0),
+        ]
+    rows += [
+        year_fact("net_income", "NetIncomeLoss", 2022, 12e9),
+        year_fact("shares_diluted", DILUTED, 2022, 1.2e6),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("shares_diluted", 3) is None
+    assert f.annual("shares_diluted") == 1.2e9
+
+
+# ------------------------------------------------------ which years exist
+
+def test_a_twelve_month_figure_that_is_not_a_fiscal_year_adds_no_year():
+    """TE Connectivity's year ends in September, and its 10-K tags the
+    dividends approved from one March to the next. Read as a fiscal
+    year, that made every other year in its history a year with no
+    revenue, and five years back was two and a half."""
+    rows = [
+        fact("revenue", "Revenues", f"{y}-09-30", 100 + y - 2023, start=f"{y - 1}-10-01")
+        for y in (2023, 2024, 2025)
+    ] + [
+        fact("dps", "CommonStockDividendsPerShareDeclared", f"{y}-03-31", 2.0,
+             start=f"{y - 1}-04-01", filed=f"{y}-11-10")
+        for y in (2024, 2025)
+    ]
+    f = resolve(rows, C, "0930")
+    assert f.fiscal_year_ends == ["2023-09-30", "2024-09-30", "2025-09-30"]
+    assert f.annual("revenue", 2) == 100
+
+
+def test_a_sliver_of_lease_income_does_not_hide_the_revenue():
+    """Norwegian Cruise Line tagged $173,000 of lease income in 2020
+    and its $1.28bn of revenue under the with-tax tag, which is read
+    only when the total is not filed. The sliver counted as the total."""
+    rows = [
+        year_fact("revenue", "OperatingLeaseLeaseIncome", 2025, 0.173),
+        year_fact("revenue", "RevenueFromContractWithCustomerIncludingAssessedTax", 2025, 1280),
+    ]
+    assert resolve(rows, C, "1231").annual("revenue") == 1280
+
+
+def test_revenue_with_the_excise_tax_in_it_still_gives_way_to_revenue_without():
+    rows = [
+        year_fact("revenue", "RevenueFromContractWithCustomerExcludingAssessedTax", 2025, 318),
+        year_fact("revenue", "RevenueFromContractWithCustomerIncludingAssessedTax", 2025, 807),
+    ]
+    assert resolve(rows, C, "1231").annual("revenue") == 318
+
+
+def test_an_expense_filed_with_a_minus_sign_is_read_as_its_size():
+    """Disney has filed its interest expense negative since 2021, and
+    Cummins its 2025 goodwill impairment."""
+    rows = [
+        year_fact("revenue", "Revenues", 2025, 1000),
+        year_fact("interest_expense", "InterestExpense", 2025, -190),
+        year_fact("goodwill_impairment", "GoodwillImpairmentLoss", 2025, -21),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("interest_expense") == 190
+    assert f.annual("goodwill_impairment") == 21
+
+
+# ------------------------------------------------- now, and a year ago
+
+def test_a_fiscal_year_too_old_to_stand_for_now_is_not_used():
+    """Ferguson moved its year-end and no full year was filed in
+    between. "Now" fell back to a fiscal year two years old, and so did
+    "a year ago": revenue growth of exactly 0.0%."""
+    rows = [
+        year_fact("revenue", "Revenues", 2023, 900),
+        year_fact("revenue", "Revenues", 2024, 1000),
+        fact("revenue", "Revenues", "2026-09-30", 300, start="2026-07-01", form="10-Q"),
+        fact("revenue", "Revenues", "2025-09-30", 280, start="2025-07-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("revenue") is None
+    assert f.current("revenue", 1) is None
+
+
+def test_one_fiscal_year_is_never_compared_with_itself():
+    """A year fifteen months old can still stand for now. It cannot
+    also stand for a year ago."""
+    rows = [
+        year_fact("revenue", "Revenues", 2023, 900),
+        year_fact("revenue", "Revenues", 2024, 1000),
+        fact("revenue", "Revenues", "2026-03-31", 300, start="2026-01-01", form="10-Q"),
+        fact("revenue", "Revenues", "2025-03-31", 280, start="2025-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("revenue") == 1000 and f.basis["revenue"] == "FY"
+    assert f.current("revenue", 1) is None
+
+
+def test_a_fiscal_year_now_is_not_compared_with_twelve_months_a_year_ago():
+    """Steris: EPS for the year to March 2026 against the twelve months
+    to September 2025, reported as a year's growth of 13.9%. The guard
+    only looked the other way round."""
+    rows = [
+        year_fact("revenue", "Revenues", 2023, 800),
+        year_fact("revenue", "Revenues", 2024, 900),
+        year_fact("revenue", "Revenues", 2025, 1000),
+        fact("revenue", "Revenues", "2024-06-30", 400, start="2024-01-01", form="10-Q"),
+        fact("revenue", "Revenues", "2025-06-30", 450, start="2025-01-01", form="10-Q"),
+        # The latest quarter states net income and no revenue.
+        fact("net_income", "NetIncomeLoss", "2026-06-30", 50, start="2026-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("revenue") == 1000 and f.basis["revenue"] == "FY"
+    assert f.current("revenue", 1) is None

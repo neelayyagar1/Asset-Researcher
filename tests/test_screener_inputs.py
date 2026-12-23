@@ -172,3 +172,32 @@ def test_the_two_products_gates_do_not_open_each_other():
     researcher = hmac.new(b"open-sesame", b"asset-researcher-gate-v1",
                           "sha256").hexdigest()[:32]
     assert gate.unlock_token("open-sesame") != researcher
+
+
+def test_commas_between_columns_are_not_thousands_separators():
+    """Ticker, shares, price. "5,340" was joined into 5,340 shares, which
+    made a small position 98% of the book."""
+    out = parse_holdings("AAPL,5,340\nMSFT,100,70", UNIVERSE)
+    assert out.weights["AAPL"] == pytest.approx(5 / 105)
+    spaced = parse_holdings("AAPL 1,250, MSFT 3,750", UNIVERSE)
+    assert spaced.weights["AAPL"] == pytest.approx(0.25)
+    quoted = parse_holdings('AAPL,"1,250"\nMSFT,"3,750"', UNIVERSE)
+    assert quoted.weights["AAPL"] == pytest.approx(0.25)
+
+
+def test_a_share_class_after_a_space_is_one_ticker():
+    out = parse_holdings("BRK B 10\nAAPL 10", UNIVERSE | {"BRK-B"})
+    assert out.weights == {"BRK-B": 0.5, "AAPL": 0.5}
+    assert out.unknown == []
+
+
+def test_a_short_is_named_and_left_out_not_read_as_a_long():
+    out = parse_holdings("AAPL -50\nMSFT 100", UNIVERSE)
+    assert out.weights == {"MSFT": 1.0}
+    assert out.short == ["AAPL"]
+
+
+def test_a_position_of_zero_is_not_a_holding():
+    """It was read as unsized, which made every position equal."""
+    out = parse_holdings("AAPL 0\nMSFT 5\nJPM 15", UNIVERSE)
+    assert out.weights == {"MSFT": 0.25, "JPM": 0.75}

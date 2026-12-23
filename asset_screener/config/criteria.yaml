@@ -116,6 +116,11 @@ derived:
   nopat: ebit * (1 - tax_rate)
   invested_capital: total_debt + total_equity - cash_and_investments
   working_capital: current_assets - current_liabilities
+  # The line is net of the cash that came with the company bought. A
+  # deal paid for in shares brings cash in and the line goes negative -
+  # Capital One's was -$16.5bn the year it bought Discover - and a year
+  # like that deployed nothing on acquisitions, not less than nothing.
+  acquisitions_paid: greatest(nz(acquisitions), 0)
   # HOW MANY SHARES, which is harder than it should be.
   #
   # Four filed things say how many shares there are, and each is wrong
@@ -189,7 +194,14 @@ derived:
     if_((invested_capital + prev(invested_capital)) / 2 > 0.05 * total_assets,
         (invested_capital + prev(invested_capital)) / 2, na())
   roic: nopat / avg_invested_capital
-  roe: net_income / pos((total_equity + prev(total_equity)) / 2)
+  # The same rule for equity. HP's went from -$346m to $527m, the
+  # average was $90m, and the return on it was 2,680%. Equity has to be
+  # positive at both ends and more than a sliver of the balance sheet.
+  avg_equity: >-
+    if_(total_equity > 0 and prev(total_equity) > 0
+        and (total_equity + prev(total_equity)) / 2 > 0.05 * total_assets,
+        (total_equity + prev(total_equity)) / 2, na())
+  roe: net_income / avg_equity
   roa: net_income / pos((total_assets + prev(total_assets)) / 2)
   gross_margin: gross_profit / pos(revenue)
   operating_margin: ebit / pos(revenue)
@@ -684,7 +696,7 @@ criteria:
   - id: acquisition_share
     label: Acquisitions, share of capital deployed (5y)
     family: Capital returns
-    formula: total(nz(acquisitions), 5) / pos(total(nz(acquisitions), 5) + total(capex, 5) + total(nz(buybacks), 5) + total(nz(dividends_paid), 5))
+    formula: total(acquisitions_paid, 5) / pos(total(acquisitions_paid, 5) + total(capex, 5) + total(nz(buybacks), 5) + total(nz(dividends_paid), 5))
     unit: pct
     better: neutral
     description: Cash paid for acquisitions over five fiscal years as a share of everything deployed - acquisitions, capex, buybacks and dividends. A serial acquirer reads differently from an organic grower.
@@ -810,7 +822,7 @@ criteria:
     formula: dio
     unit: days
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Inventory over trailing cost of revenue, in days.
   - id: dio_change
     label: Inventory days change, 1 year
@@ -818,7 +830,7 @@ criteria:
     formula: chg(dio)
     unit: days
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Inventory days now against a year earlier. Rising means product is not selling as fast as it is being made.
   - id: inventory_vs_cogs
     label: Inventory growth minus cost growth
@@ -826,7 +838,7 @@ criteria:
     formula: growth(inventory) - growth(cogs)
     unit: pct
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Inventory growing faster than the cost of what was sold.
   - id: dpo_change
     label: Payables days change, 1 year
@@ -834,7 +846,7 @@ criteria:
     formula: chg(dpo)
     unit: days
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Days payable now against a year earlier. Paying suppliers later lifts operating cash flow without the business improving.
   - id: cash_conversion_cycle
     label: Cash conversion cycle
@@ -842,7 +854,7 @@ criteria:
     formula: cash_conversion_cycle
     unit: days
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: Days sales outstanding plus inventory days, less days payable.
   - id: ccc_change
     label: Cash conversion cycle change, 1 year
@@ -850,7 +862,7 @@ criteria:
     formula: chg(cash_conversion_cycle)
     unit: days
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, energy, utilities]
     description: The cash conversion cycle now against a year earlier.
   - id: deferred_revenue_growth
     label: Deferred revenue growth

@@ -78,6 +78,12 @@ _WINSOR = 0.01
 DEFAULT_MIN_COVERAGE = 2 / 3
 
 
+def _percent(share: float) -> str:
+    """A whole percentage, halves rounded up. Spelled out because the
+    browser's copy of this must print the same figure."""
+    return f"{math.floor(share * 100 + 0.5)}%"
+
+
 class RecipeError(ValueError):
     """A recipe that cannot be scored, in words for the reader."""
 
@@ -151,7 +157,10 @@ class Recipe:
         file comes from an upload box."""
         if not isinstance(raw, dict):
             raise RecipeError("That file is not a saved screen.")
-        if raw.get("version", RECIPE_VERSION) > RECIPE_VERSION:
+        version = raw.get("version", RECIPE_VERSION)
+        if isinstance(version, bool) or not isinstance(version, (int, float)):
+            raise RecipeError("That file is not a saved screen.")
+        if version > RECIPE_VERSION:
             raise RecipeError(
                 "That screen was saved by a newer version of this tool."
             )
@@ -190,7 +199,16 @@ class Recipe:
                 for f in raw.get("filters") or []
             ]
             coverage = float(raw.get("min_coverage", DEFAULT_MIN_COVERAGE))
-        except (KeyError, TypeError, ValueError):
+            # NaN passes every comparison a clamp makes, and then every
+            # comparison the floor makes: the floor was switched off.
+            if not math.isfinite(coverage):
+                raise ValueError(coverage)
+            for f in filters:
+                if not math.isfinite(f.value) or (
+                    f.upper is not None and not math.isfinite(f.upper)
+                ):
+                    raise ValueError(f.value)
+        except (KeyError, TypeError, ValueError, OverflowError):
             raise RecipeError(
                 "That file is not a saved screen, or it has been edited "
                 "into a shape this tool cannot read."
@@ -465,12 +483,12 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
         if covered == 0 or coverage < recipe.min_coverage - 1e-9:
             if applicable / recipe_weight < recipe.min_coverage - 1e-9:
                 result.excluded[ticker] = (
-                    f"Only {applicable / recipe_weight:.0%} of the screen "
+                    f"Only {_percent(applicable / recipe_weight)} of the screen "
                     f"applies to this kind of company"
                 )
             else:
                 result.excluded[ticker] = (
-                    f"Data for only {coverage:.0%} of the screen by weight"
+                    f"Data for only {_percent(coverage)} of the screen by weight"
                 )
             continue
         if recipe.combine == "geometric":
