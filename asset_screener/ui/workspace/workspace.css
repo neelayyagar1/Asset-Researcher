@@ -172,7 +172,7 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .sum { grid-column: 1; font-size: var(--t3); color: var(--ink2); line-height: 1.5; max-width: 76ch;
   text-wrap: pretty; }
 .sum b { color: var(--ink); font-weight: 500; }
-.acts { grid-row: 1 / 4; grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); max-width: 420px; }
+.acts { grid-row: 1 / 4; grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); max-width: 560px; }
 #short-n:not(:empty) { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px;
   background: var(--ink); color: var(--bg); font-size: var(--t1); line-height: 18px; text-align: center; }
 /* The one finding under the summary. It wraps: cut short, it used to
@@ -193,7 +193,8 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .tabs button:disabled { opacity: .4; cursor: default; }
 .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 500; border-color: var(--ink); }
 .tools { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s4); min-width: 0; }
-.tools #find { width: 190px; height: 28px; }
+.tools #find { width: 190px; min-width: 130px; flex: none; height: 28px; }
+.main.open .key { display: none; }
 .tabs .tools .btn.small[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .tools .cols { position: relative; }
 .tools .cols .menu { left: auto; right: 0; width: 280px; max-height: 420px; }
@@ -211,9 +212,13 @@ details.more[open] summary { margin-bottom: var(--s2); }
    and the name and nothing else. Only a window wide enough for both
    gives the table its own room. */
 .head, .tabs, .scroll { transition: margin-right var(--close) var(--ease); }
+.main.open .head, .main.open .tabs { margin-right: 400px; transition-duration: var(--open); }
 @media (min-width: 1500px) {
-  .main.open .head, .main.open .tabs, .main.open .scroll { margin-right: 400px; transition-duration: var(--open); }
+  .main.open .scroll { margin-right: 400px; transition-duration: var(--open); }
 }
+/* Beside the panel the heading has less room: its buttons go under it. */
+.main.open .head { grid-template-columns: minmax(0, 1fr); }
+.main.open .acts { grid-row: auto; grid-column: 1; justify-content: flex-start; max-width: none; margin-top: var(--s2); }
 .main.open .scroll { padding-right: 0; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; }
 th { position: sticky; top: 0; z-index: 2; background: var(--bg); text-align: left; vertical-align: bottom;
@@ -577,6 +582,7 @@ kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding:
 @media (max-width: 1100px) {
   .app { grid-template-columns: 288px minmax(0, 1fr); }
   .panel { width: 312px; padding: var(--s4); }
+  .main.open .head, .main.open .tabs { margin-right: 312px; }
   .seg button { padding: 0 var(--s2); }
   .head { padding-left: var(--s5); padding-right: var(--s5); grid-template-columns: minmax(0, 1fr); }
   .acts { grid-row: auto; grid-column: 1; justify-content: flex-start; max-width: none; margin-top: var(--s2); }

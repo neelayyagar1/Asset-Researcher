@@ -485,8 +485,9 @@ def test_the_table_sorts_keeps_its_names_and_finds_a_company():
     assert "#rank .rk, #rank .dl, #rank .st, #rank .nm { position: sticky;" in sheet
     assert 'id="find"' in page and 'id="cols"' in page and 'id="copy"' in page
     # the company panel lies over the table instead of pushing every column out
-    assert "@media (min-width: 1500px)" in sheet
-    assert ".main.open .acts" not in sheet, "Save and Export were hidden while a company was open"
+    assert "@media (min-width: 1500px) {\n  .main.open .scroll { margin-right: 400px;" in sheet
+    assert ".main.open .acts, .main.open .key { display: none; }" not in sheet, \
+        "Save and Export were hidden while a company was open"
     # a button holding the focus is not a text field
     assert 'if (e.target.closest("input, select, textarea")) return;' in script
 
