@@ -191,7 +191,8 @@ def _hex(value: str) -> str:
 def test_nothing_is_rounder_than_a_button_and_only_floating_things_cast_a_shadow():
     radii = set(re.findall(r"border-radius:\s*([^;]+);", _rules()))
     assert radii <= {"var(--r)", "var(--r-field)", "0", "2px", "1px",
-                     "var(--r-field) !important", "0 !important"}, radii
+                     "var(--r-field) !important", "var(--r) !important",
+                     "0 !important"}, radii
     shadows = set(re.findall(r"box-shadow:\s*([^;]+);", _rules()))
     assert all(
         s.startswith(("none", "var(--float)", "inset 0 -2px 0")) for s in shadows

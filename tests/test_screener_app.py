@@ -846,3 +846,44 @@ def test_an_edit_made_just_before_leaving_the_screen_is_kept(store_path):
     assert at.session_state["view"] == "Portfolio"
     assert at.session_state["recipe_name"] == "Edited on the way out"
     assert at.session_state[f"w::{first}"] == 35.0
+
+
+def test_each_view_has_its_own_address_so_the_browsers_back_stays_in_the_app(store_path):
+    """Streamlit keeps a whole app at one address, so Back left it. A view
+    opened in the app is written to the address; an address the browser
+    goes back to is followed."""
+    at = _open()
+    assert at.query_params == {}, "arriving must not add a step to the history"
+    at = _open("Portfolio")
+    assert at.query_params == {"view": ["Portfolio"]}
+    at.session_state["goto"] = ("Company", "GROW")
+    at = at.run()
+    assert at.query_params == {"view": ["Company"], "company": ["GROW"]}
+    # Back: the browser changes the address and the listener reports it.
+    at.session_state["address_listener"] = {"search": "?view=Portfolio", "at": 1}
+    at = at.run()
+    assert at.session_state["view"] == "Portfolio"
+    assert at.session_state["address"] == {"view": "Portfolio"}
+    at.session_state["address_listener"] = {"search": "", "at": 2}
+    at = at.run()
+    assert at.session_state["view"] == "Screens"
+    # Forward again, to a company.
+    at.session_state["address_listener"] = {"search": "?view=Company&company=GROW", "at": 3}
+    at = at.run()
+    assert at.session_state["view"] == "Company" and at.session_state["stock"] == "GROW"
+    # A report already followed is not followed twice.
+    at.session_state["goto"] = ("Criteria", None)
+    at = at.run()
+    assert at.session_state["view"] == "Criteria"
+    assert at.query_params == {"view": ["Criteria"]}
+
+
+def test_an_address_that_cannot_be_shown_falls_back_to_the_first_page(store_path):
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params = {"view": ["Screen"]}  # a fresh visit has no screen open
+    at = at.run()
+    assert not at.exception and at.session_state["view"] == "Screens"
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params = {"view": ["Nowhere"], "company": ["NOPE"]}
+    at = at.run()
+    assert not at.exception and at.session_state["view"] == "Screens"

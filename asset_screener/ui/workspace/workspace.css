@@ -128,10 +128,8 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .menu.open { display: block; animation: pop var(--mid) var(--ease); }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
 .menu .fam { padding: var(--s2) var(--s2) var(--s1); }
-.menu button { display: flex; justify-content: space-between; gap: var(--s3); width: 100%;
-  text-align: left; padding: 6px var(--s2); border-radius: 4px; }
+.menu button { display: block; width: 100%; text-align: left; padding: 6px var(--s2); border-radius: 4px; }
 .menu button:hover, .menu button.on { background: var(--wash); }
-.menu button .q { color: var(--ink2); font-size: var(--t1); white-space: nowrap; }
 .menu .none { padding: var(--s3) var(--s2); color: var(--ink2); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
 
@@ -203,17 +201,20 @@ td { height: 36px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); w
 td.rk { width: 44px; color: var(--ink2); text-align: right; padding-right: var(--s1); }
 td.dl { width: 40px; font-size: var(--t1); padding: 0; }
 td.dl.up { color: var(--good); } td.dl.dn { color: var(--bad); }
-td.co { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-td.co b { display: inline-block; min-width: 54px; font-weight: 600; }
-td.co span, td.sec { color: var(--ink2); }
-td.sec { font-size: var(--t1); }
-td.sc { width: 112px; }
+/* The company, its sector and its score take the room their words need;
+   whatever is left over goes to the criteria. */
+td.nm { width: 1%; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+td.nm b { display: inline-block; min-width: 46px; margin-right: var(--s2); font-weight: 600; }
+td.nm span, td.sec { color: var(--ink2); }
+td.sec { width: 1%; font-size: var(--t1); }
+td.sc { width: 1%; }
 td.sc b { font-weight: 600; }
 td.sc i { display: inline-block; vertical-align: middle; width: 44px; height: 3px; margin-left: var(--s2);
   background: var(--line); border-radius: 2px; overflow: hidden; }
 td.sc i u { display: block; height: 100%; background: var(--ink); transition: width 500ms cubic-bezier(.25, 1, .5, 1); }
-td.c { position: relative; min-width: 76px; width: 96px; }
-/* Takes whatever width is left, so one criterion is a column and not a band. */
+td.c { position: relative; min-width: 76px; width: 128px; }
+/* Takes whatever the criteria leave, so one criterion is a column and
+   not a band. */
 th.fill, td.fill { width: auto; padding: 0; }
 td.c::before { content: ""; position: absolute; inset: 3px 2px; border-radius: 3px;
   background: var(--tone, transparent); opacity: var(--a, 0); }

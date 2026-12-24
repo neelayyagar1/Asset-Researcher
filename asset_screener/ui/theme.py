@@ -292,6 +292,21 @@ textarea[aria-label="Holdings"], textarea[aria-label="Formula"] {
   font-size: var(--t2); border-radius: var(--r); border-color: var(--line);
   background: var(--bg); color: var(--ink2); min-height: 30px; }
 [data-testid="stButtonGroup"] button * { font-size: var(--t2); }
+/* Streamlit butts the cells together and overlaps their borders. Each
+   cell here has its own rounded border, so they stand a little apart. */
+[data-testid="stButtonGroup"] [role="radiogroup"] { gap: var(--s2); }
+[data-testid="stButtonGroup"] [role="radiogroup"] button { margin: 0 !important;
+  border-radius: var(--r) !important; }
+.st-key-topbar [data-testid="stButtonGroup"] [role="radiogroup"] { gap: var(--s5); }
+.st-key-topbar [data-testid="stButtonGroup"] [role="radiogroup"] button {
+  border-radius: 0 !important; }
+.st-key-pf_rail [data-testid="stElementContainer"]:has([data-testid="stButtonGroup"]) { width: 100%; }
+.st-key-pf_rail [data-testid="stButtonGroup"] [role="radiogroup"] { display: flex; width: 100%;
+  max-width: none; }
+.st-key-pf_rail [data-testid="stButtonGroup"] [role="radiogroup"] button { flex: 1 1 0;
+  padding-left: var(--s2); padding-right: var(--s2); }
+/* The page that listens for Back and Forward has nothing to show. */
+.st-key-address { position: absolute; width: 0; height: 0; overflow: hidden; }
 [data-testid="stButtonGroup"] button[aria-checked="true"] {
   background: var(--ink) !important; border-color: var(--ink) !important;
   color: var(--bg) !important; }

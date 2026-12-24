@@ -239,3 +239,19 @@ def test_the_criterion_list_opens_on_a_click_as_well_as_on_focus():
     source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
     assert '$("#add").addEventListener("focus", addMenu)' in source
     assert '$("#add").addEventListener("click"' in source
+
+
+def test_a_table_cell_and_an_analysis_row_do_not_share_a_class():
+    """The Analysis tab lays its company rows out as a grid under `.co`.
+    The ranking table's company cell had the same class, took the grid,
+    and printed the name over the ticker with a gap before the score."""
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    styles = (workspace.FOLDER / "workspace.css").read_text(encoding="utf-8")
+    assert '<td class="co"' not in source and "td.co" not in styles
+    assert '<td class="nm">' in source and "td.nm" in styles
+
+
+def test_the_criterion_list_names_criteria_and_nothing_else():
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    start = source.index('menu.innerHTML')
+    assert "companies" not in source[start:start + 700]

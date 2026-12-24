@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1300 tests, no network, about two minutes. Every fix below was
+1304 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1063,6 +1063,25 @@ Portfolio123 (quantile returns, rank correlation), AQR's "Quality Minus
 Junk" (the price of quality), Mauboussin (expectations in the price),
 Sloan and Beneish (accruals), Cohen, Malloy and Pomorski (insiders).
 
+## Small things seen on a read-through (24 December 2026)
+
+- **A company's name printed over its ticker, with a gap before the
+  score.** The Analysis tab lays out its company rows under a class
+  called `co`. The ranking table's company cell had the same class, so
+  it took the Analysis layout. The cell has its own class now, and the
+  name, sector and score columns are only as wide as their words.
+- **The criterion list** names criteria and nothing else. The count of
+  companies beside each one is gone.
+- **Weight / Value / Shares** on the portfolio were pushed together with
+  their corners overlapping. They are three equal cells with a gap.
+- **The browser's Back left the app.** Streamlit keeps a whole app at
+  one address, so there was nothing to go back to. Each view now has
+  its own address (`?view=Portfolio`, `?view=Company&company=KLAC`),
+  and a hidden listener (`asset_screener/ui/address.py`) tells the app
+  when Back or Forward changes it. A screen you have open survives
+  Back; a fresh visit to a screen's address goes to the first page,
+  because an open screen lives in the visit and not in the address.
+
 ## What the overnight checks found (23 December 2026)
 
 Two independent reviews, one of the numbers and one of the new pages.
@@ -1464,7 +1483,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 427 tests on the screen, no network, in the main suite. The
+- 431 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

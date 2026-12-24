@@ -14,6 +14,7 @@ import math
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import streamlit as st
 
@@ -36,7 +37,7 @@ from asset_screener.scoring import (
 from asset_screener.store import Store
 from asset_screener.uploads import MAX_BYTES as MAX_UPLOAD_BYTES
 from asset_screener.uploads import read_columns, slug
-from asset_screener.ui import charts, fmt
+from asset_screener.ui import address, charts, fmt
 from asset_screener.ui import components as ui
 from asset_screener.ui import rows as row_table
 from asset_screener.ui import theme, workspace
@@ -396,6 +397,66 @@ def _company_label(ticker: str) -> str:
 # reader. Today's date would be true of the page and false of the data.
 DATA_DAY = fmt.day(str(META.get("facts_built") or "")[:10]) or fmt.day(PANEL.as_of)
 
+
+def _address(view: str, ticker: str | None) -> dict[str, str]:
+    """The page as it reads in the address bar. The first page is the bare
+    address, so arriving does not add a step to the browser's history."""
+    if view == VIEWS[0]:
+        return {}
+    if view == "Company" and ticker:
+        return {"view": view, "company": ticker}
+    return {"view": view}
+
+
+def _read_address(view: str | None, ticker: str | None) -> dict[str, str]:
+    """An address from outside, made safe to follow."""
+    view = view if view in VIEWS else VIEWS[0]
+    if view != "Company" or ticker not in PANEL.tickers():
+        ticker = None  # the company page picks one of its own
+    return _address(view, ticker)
+
+
+def _follow_address() -> None:
+    """Keep the view and the address bar saying the same thing.
+
+    Streamlit keeps the whole app at one address, so the browser's Back
+    left the app altogether. Each view now has its own address: moving in
+    the app adds a step to the browser's history, and Back or Forward
+    changes the address, which the listener (ui/address.py) reports and
+    this follows.
+
+    `address` is what the browser's bar shows as far as the app knows:
+    what it last wrote there, or what the listener last reported.
+    """
+    shown = st.session_state.get("address")
+    moved = st.session_state.get("address_listener")
+    arrived = None
+    if isinstance(moved, dict) and moved.get("at") != st.session_state.get("address_at"):
+        # Back or Forward. The address wins.
+        st.session_state["address_at"] = moved.get("at")
+        asked = parse_qs(str(moved.get("search") or "").lstrip("?"))
+        arrived = _read_address((asked.get("view") or [None])[0],
+                                (asked.get("company") or [None])[0])
+    elif shown is None:
+        # A first visit, perhaps by a link.
+        arrived = _read_address(st.query_params.get("view"),
+                                st.query_params.get("company"))
+        if arrived.get("view") in ("Screen", "New criterion"):
+            arrived = {}  # there is no screen open yet to show
+        if not arrived:
+            arrived, shown = None, {}  # the bare address says nothing
+    if arrived is not None:
+        shown = arrived
+        st.session_state["view"] = arrived.get("view", VIEWS[0])
+        if arrived.get("company"):
+            st.session_state["stock"] = arrived["company"]
+    want = _address(st.session_state["view"], st.session_state.get("stock"))
+    if want != shown:
+        st.query_params.from_dict(want)
+    st.session_state["address"] = want
+
+
+_follow_address()
 VIEW = st.session_state["view"]
 st.session_state["nav"] = NAV_OF.get(VIEW)
 # Where the reader was before they opened a company, so its page can
@@ -416,6 +477,8 @@ with st.container(key="topbar"):
     )
     bar[3].markdown(ui.as_of(DATA_DAY), unsafe_allow_html=True)
     bar[4].button("Data", key="nav_data", type="tertiary", on_click=_to, args=("Data",))
+with st.container(key="address"):
+    address.listen()
 
 
 def _scored(recipe: Recipe):

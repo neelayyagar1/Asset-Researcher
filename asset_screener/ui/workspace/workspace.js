@@ -228,7 +228,7 @@
       var ci = ctx.index[p.criterion], v = D.V[ci][r.i], part = r.all[k];
       if (v == null) return '<td class="num c na" data-c="' + esc(p.criterion) + '"><span>' + (ctx.na[ci][r.i] ? "n/a" : "\u2014") + "</span></td>";
       return '<td class="num c" data-c="' + esc(p.criterion) + '" style="' + (p.weight > 0 ? tone(part) : "") + '"><span>' + fmt(v, D.crit[ci].unit) + "</span></td>"; }).join("");
-    return '<td class="rk">' + r.rank + '</td><td class="dl ' + (d > 0 ? "up" : d < 0 ? "dn" : "") + '">' + dl + '</td><td class="co"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + "</span></td>" +
+    return '<td class="rk">' + r.rank + '</td><td class="dl ' + (d > 0 ? "up" : d < 0 ? "dn" : "") + '">' + dl + '</td><td class="nm"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + "</span></td>" +
       (wide ? '<td class="sec">' + esc(c.s) + "</td>" : "") + '<td class="num sc"><b>' + scoreText(r.score) + "</b>" + bar + "</td>" + cells + '<td class="fill"></td>';
   }
   function update(instant) {
@@ -287,7 +287,7 @@
     if (tab === "an") { drawAnalysis(); return; }
     if (tab === "out") {
       $("#obody").innerHTML = res.excluded.map(function (e) { var c = D.companies[e[0]];
-        return '<tr><td class="co"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + '</span></td><td class="sec">' + esc(c.s) + "</td><td>" + esc(e[1]) + "</td></tr>"; }).join("") ||
+        return '<tr><td class="nm"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + '</span></td><td class="sec">' + esc(c.s) + "</td><td>" + esc(e[1]) + "</td></tr>"; }).join("") ||
         '<tr><td colspan="3">Every company is ranked.</td></tr>';
       return;
     }
@@ -410,8 +410,7 @@
     var fams = Object.keys(by), menu = $("#add-menu");
     menu.innerHTML = fams.length ? fams.map(function (f) {
       return '<div class="fam label">' + esc(f) + "</div>" + by[f].map(function (c) {
-        var n = D.V[ctx.index[c.id]].filter(function (v) { return v != null; }).length;
-        return '<button role="option" data-id="' + esc(c.id) + '" title="' + esc(c.description) + '"><span>' + esc(c.label) + '</span><span class="q">' + n + " companies</span></button>"; }).join(""); }).join("")
+        return '<button role="option" data-id="' + esc(c.id) + '" title="' + esc(c.description) + '">' + esc(c.label) + "</button>"; }).join(""); }).join("")
       : '<div class="none">Nothing matches \u201c' + esc($("#add").value.trim()) + "\u201d.</div>";
     var firstBtn = menu.querySelector("button"); if (firstBtn) firstBtn.classList.add("on");
     menu.classList.add("open"); $("#add").setAttribute("aria-expanded", "true");

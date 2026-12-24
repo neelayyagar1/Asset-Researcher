@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Address</title></head>
+<body>
+<script>
+/* Nothing to look at. When the reader presses Back or Forward, the
+   browser changes the address without telling the app; this tells it,
+   and the app redraws for the address now in the bar. */
+(function () {
+  "use strict";
+  var host = window.parent;
+  function post(type, extra) {
+    var msg = { isStreamlitMessage: true, type: type };
+    for (var k in extra) msg[k] = extra[k];
+    host.postMessage(msg, "*");
+  }
+  // The app redraws this page on every view, so the listener is put on
+  // the host once and always calls the page that is alive now.
+  host.__screenerMoved = function () {
+    post("streamlit:setComponentValue", { value: { search: host.location.search, at: Date.now() }, dataType: "json" });
+  };
+  if (!host.__screenerListens) {
+    host.__screenerListens = true;
+    host.addEventListener("popstate", function () { if (host.__screenerMoved) host.__screenerMoved(); });
+  }
+  post("streamlit:componentReady", { apiVersion: 1 });
+  post("streamlit:setFrameHeight", { height: 0 });
+})();
+</script>
+</body>
+</html>
