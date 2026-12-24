@@ -274,6 +274,19 @@ class Scope:
             return 1.0 if result else 0.0
         return None if result is None else float(result)
 
+    def at_year(self, tree: ast.Expression, years_back: int) -> float | None:
+        """A whole formula as it read at a fiscal year end, `years_back`
+        years before the last one. For a ratio's own history: the same
+        arithmetic on each year's figures."""
+        outer, self._reads = self._reads, set()
+        try:
+            result = _finite(self._eval(tree.body, "fy", years_back))
+        finally:
+            self._reads = outer
+        if isinstance(result, bool):
+            return 1.0 if result else 0.0
+        return None if result is None else float(result)
+
     def _test(self, node: ast.AST, mode: str, offset: int):
         """A condition. What it reads decides which branch is taken and
         is not part of the figure, so it has no say in which period the
@@ -481,7 +494,11 @@ class Scope:
             self._arity(name, values, 1)
             return 0.0 if values[0] is None else values[0]
         if name == "b":
+            # An unknown test is unknown, not failed. It used to count as
+            # 0, which scored a missing comparison as a point lost.
             self._arity(name, values, 1)
+            if values[0] is None:
+                return None
             return 1.0 if values[0] else 0.0
         if any(v is None for v in values):
             return None

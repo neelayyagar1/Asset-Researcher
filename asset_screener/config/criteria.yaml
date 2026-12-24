@@ -105,10 +105,36 @@ derived:
         if_(nz(interest_expense) / debt_reported < 0.15, debt_reported, na()),
         if_(nz(interest_expense) == 0 and nz(fy(interest_paid)) == 0, 0, na()))
   cash_and_investments: cash + nz(short_term_investments)
-  net_debt: total_debt - cash_and_investments
+  # Long-term marketable securities come off the debt as well: Apple
+  # holds most of its liquidity there and read as a net borrower without
+  # them. They are NOT taken out of invested capital, which would leave
+  # Apple with almost none and a return on it of 217%.
+  net_debt: total_debt - cash_and_investments - nz(long_term_securities)
   fcf: operating_cash_flow - capex
   ebit: coalesce(operating_income, pretax_income + nz(interest_expense))
+  # The combined line, or its two halves where the filer states them
+  # apart. See `depreciation` in concepts.yaml.
+  depreciation_amortization: coalesce(depreciation_amortization, depreciation + nz(amortization_intangibles))
   ebitda: ebit + depreciation_amortization
+  # Equity that is enough of the balance sheet to divide by. Buybacks
+  # took Mettler-Toledo's to a sliver and its price to book to 428x.
+  sound_equity: if_(total_equity > 0.05 * total_assets, total_equity, na())
+  # Free cash flow averaged over three fiscal years, and its growth
+  # between two such averages four years apart. One year's free cash flow
+  # swings on working capital and on a capex cycle, and a growth rate
+  # between two single years is set by whichever was the odd one:
+  # O'Reilly read as shrinking 7.6% a year and another company as growing
+  # 142%. Not measured from a base under 2% of that year's revenue.
+  fcf_smooth: avg(fcf, 3)
+  fcf_growth_smooth: >-
+    if_(fy(fcf_smooth, 4) > 0.02 * fy(revenue, 4) and fy(fcf_smooth) > 0,
+        (fy(fcf_smooth) / fy(fcf_smooth, 4)) ** 0.25 - 1, na())
+  # Funds from operations: a landlord's profit before the depreciation
+  # of buildings that mostly do not wear out, and without the gain on
+  # the ones it sold.
+  ffo: net_income + depreciation_amortization - nz(property_sale_gains)
+  tangible_equity: total_equity - nz(goodwill) - nz(intangibles)
+  bank_revenue: net_interest_income + nz(noninterest_income)
   # The effective rate where it is sane, the statutory one where it is not.
   # A loss year or a one-off benefit gives an effective rate that says
   # nothing about what the business pays.
@@ -220,11 +246,30 @@ derived:
   net_buybacks: nz(buybacks) - nz(stock_issued)
   effective_tax_rate: income_tax / pos(pretax_income)
   book_value_per_share: total_equity / pos(shares_diluted)
+  # Piotroski's nine tests. Each is 1, 0, or unknown where its inputs are
+  # not filed. `f_passed` adds the ones passed and `f_known` counts the
+  # ones that could be made, so an unknown test is neither.
+  f_1: b(fy(roa) > 0)
+  f_2: b(fy(operating_cash_flow) > 0)
+  f_3: b(fy(roa) > fy(roa, 1))
+  f_4: b(fy(operating_cash_flow) > fy(net_income))
+  f_5: b(fy(leverage) < fy(leverage, 1))
+  f_6: b(fy(current_ratio) > fy(current_ratio, 1))
+  f_7: b(fy(shares_diluted) <= fy(shares_diluted, 1))
+  f_8: b(fy(gross_margin) > fy(gross_margin, 1))
+  f_9: b(fy(asset_turnover) > fy(asset_turnover, 1))
+  f_passed: coalesce(f_1, 0) + coalesce(f_2, 0) + coalesce(f_3, 0) + coalesce(f_4, 0) + coalesce(f_5, 0) + coalesce(f_6, 0) + coalesce(f_7, 0) + coalesce(f_8, 0) + coalesce(f_9, 0)
+  f_known: coalesce(f_1 * 0 + 1, 0) + coalesce(f_2 * 0 + 1, 0) + coalesce(f_3 * 0 + 1, 0) + coalesce(f_4 * 0 + 1, 0) + coalesce(f_5 * 0 + 1, 0) + coalesce(f_6 * 0 + 1, 0) + coalesce(f_7 * 0 + 1, 0) + coalesce(f_8 * 0 + 1, 0) + coalesce(f_9 * 0 + 1, 0)
   # Beneish's eight indices. Each compares this year with last, so each is
   # evaluated in fiscal years. Three are set to 1 (no signal) where the
   # filer does not tag the inputs, as the published method allows; the
   # other five are required.
-  m_dsri: (receivables / pos(revenue)) / pos(prev(receivables / pos(revenue)))
+  # Not measured from receivables under 1% of revenue. Lowe's went from
+  # $94m to $1.09bn in a year on $84bn of sales - a business bought, not
+  # sales invented - and the index read 11 and the score 7.25.
+  m_dsri: >-
+    if_(prev(receivables / pos(revenue)) > 0.01,
+        (receivables / pos(revenue)) / prev(receivables / pos(revenue)), na())
   m_gmi: prev(gross_margin) / pos(gross_margin)
   m_aqi: coalesce((1 - (current_assets + ppe_net) / pos(total_assets)) / pos(prev(1 - (current_assets + ppe_net) / pos(total_assets))), 1)
   m_sgi: revenue / pos(prev(revenue))
@@ -305,10 +350,10 @@ criteria:
   - id: price_to_book
     label: Price / Book
     family: Valuation
-    formula: market_cap / pos(total_equity)
+    formula: market_cap / sound_equity
     unit: x
     better: lower
-    description: Market capitalisation over shareholders' equity. Most meaningful for balance-sheet businesses; buybacks can push book value to nothing for the best companies.
+    description: Market capitalisation over shareholders' equity. Not reported where equity is under 5% of total assets - buybacks can push book value to nothing for the best companies, and a price over nearly nothing is not a valuation.
   - id: price_to_tangible_book
     label: Price / Tangible book
     family: Valuation
@@ -338,16 +383,16 @@ criteria:
     formula: implied_fcf_growth
     unit: pct
     better: lower
-    not_for: [financial, reit]
+    not_for: [financial, reit, utilities]
     description: A ten-year discounted cash flow solved backwards for the annual free cash flow growth today's price requires, at an 8.5% discount rate and 2.5% terminal growth. Both rates are conventions; the figure is comparable across companies because they are the same for all of them.
   - id: expectations_gap
     label: Expectations gap
     family: Valuation
-    formula: implied_fcf_growth - cagr(fcf, 5)
+    formula: implied_fcf_growth - fcf_growth_smooth
     unit: pct
     better: lower
-    not_for: [financial, reit]
-    description: The growth the price implies minus the five-year compound growth of free cash flow as filed. Positive means the price asks for more than the company has delivered; negative means it asks for less.
+    not_for: [financial, reit, utilities]
+    description: The growth the price implies minus the growth free cash flow has delivered. Both sides start from a three-year average - delivered growth is the yearly rate between the average of the last three fiscal years and the average of the three ending four years earlier - so one odd year sets neither. Positive means the price asks for more than the company has delivered; negative means it asks for less.
 
   # ============================================================== QUALITY
   - id: roic
@@ -377,11 +422,11 @@ criteria:
   - id: incremental_roic
     label: Incremental ROIC, 5 years
     family: Quality
-    formula: if_(fy(invested_capital) - fy(invested_capital, 5) > 0.02 * fy(total_assets), (fy(nopat) - fy(nopat, 5)) / (fy(invested_capital) - fy(invested_capital, 5)), na())
+    formula: if_(fy(invested_capital) - fy(invested_capital, 5) > 0.10 * fy(total_assets), (fy(nopat) - fy(nopat, 5)) / (fy(invested_capital) - fy(invested_capital, 5)), na())
     unit: pct
     better: higher
     not_for: [financial]
-    description: The change in after-tax operating profit over five years divided by the change in invested capital - what the business earned on the capital it ADDED. Not defined where invested capital shrank or barely moved.
+    description: The change in after-tax operating profit over five years divided by the change in invested capital - what the business earned on the capital it ADDED. Not defined where invested capital shrank or grew by less than a tenth of total assets.
   - id: cash_roic
     label: Cash return on invested capital
     family: Quality
@@ -478,17 +523,11 @@ criteria:
   - id: piotroski_f
     label: Piotroski F-score
     family: Quality
-    formula: >-
-      if_(fy(total_assets) > 0 and fy(revenue) > 0,
-        b(fy(roa) > 0) + b(fy(operating_cash_flow) > 0) + b(fy(roa) > fy(roa, 1))
-        + b(fy(operating_cash_flow) > fy(net_income)) + b(fy(leverage) < fy(leverage, 1))
-        + b(fy(current_ratio) > fy(current_ratio, 1)) + b(fy(shares_diluted) <= fy(shares_diluted, 1))
-        + b(fy(gross_margin) > fy(gross_margin, 1)) + b(fy(asset_turnover) > fy(asset_turnover, 1)),
-        na())
+    formula: if_(f_known >= 7, f_passed / f_known * 9, na())
     unit: score
     better: higher
     not_for: [financial, reit]
-    description: Nine yes-or-no tests of fundamental health on the last two fiscal years - profitability, cash backing, leverage, liquidity, dilution, margin and efficiency. A test whose inputs are not filed counts as not passed.
+    description: Nine yes-or-no tests of fundamental health on the last two fiscal years - profitability, cash backing, leverage, liquidity, dilution, margin and efficiency. A test whose inputs are not filed is left out, not failed, and the score is the share passed of those that could be made, out of nine. Not given where fewer than seven could be.
   - id: sbc_to_revenue
     label: Share-based compensation / Revenue
     family: Quality
@@ -550,10 +589,10 @@ criteria:
   - id: eps_growth
     label: EPS growth, trailing
     family: Growth
-    formula: growth(eps_diluted)
+    formula: if_(prev(eps_diluted) > 0.02 * price, growth(eps_diluted), na())
     unit: pct
     better: higher
-    description: Trailing diluted EPS against a year earlier. Not defined from a loss.
+    description: Trailing diluted EPS against a year earlier. Not defined from a loss, or from earnings under 2% of the share price - growth from next to nothing is not growth.
   - id: eps_cagr_5y
     label: EPS growth, 5-year
     family: Growth
@@ -724,7 +763,15 @@ criteria:
     unit: x
     better: lower
     not_for: [financial]
-    description: Debt less cash and short-term investments, over trailing EBITDA. Negative for a company with net cash.
+    description: Debt less cash and marketable securities, over trailing EBITDA. Negative for a company with net cash. Leases are not counted here - see the measure below for a retailer or a restaurant.
+  - id: lease_adjusted_leverage
+    label: Net debt and leases / EBITDAR
+    family: Balance sheet
+    formula: (net_debt + operating_lease_liability) / pos(ebitda + operating_lease_cost)
+    unit: x
+    better: lower
+    not_for: [financial]
+    description: Net debt plus operating lease liabilities, over EBITDA before rent. A company that leases its shops owes the rent as surely as one that borrowed to buy them, and this puts the two on one footing. Reported only where the filer states both its lease liability and its lease cost.
   - id: interest_coverage
     label: Interest coverage
     family: Balance sheet
@@ -736,11 +783,11 @@ criteria:
   - id: debt_to_equity
     label: Debt / Equity
     family: Balance sheet
-    formula: total_debt / pos(total_equity)
+    formula: total_debt / sound_equity
     unit: x
     better: lower
     not_for: [financial]
-    description: Total debt over shareholders' equity.
+    description: Total debt over shareholders' equity. Not reported where equity is under 5% of total assets.
   - id: debt_to_assets
     label: Debt / Assets
     family: Balance sheet
@@ -752,27 +799,27 @@ criteria:
   - id: net_cash_to_market_cap
     label: Net cash / Market cap
     family: Balance sheet
-    formula: (cash_and_investments - total_debt) / pos(market_cap)
+    formula: (0 - net_debt) / pos(market_cap)
     unit: pct
     better: higher
     not_for: [financial]
-    description: Cash and short-term investments less debt, over market capitalisation. Negative for a net borrower.
+    description: Cash and marketable securities, short and long term, less debt, over market capitalisation. Negative for a net borrower.
   - id: current_ratio
     label: Current ratio
     family: Balance sheet
     formula: current_ratio
     unit: x
     better: higher
-    not_for: [financial, reit]
+    not_for: [financial, reit, financials]
     description: Current assets over current liabilities.
   - id: quick_ratio
     label: Quick ratio
     family: Balance sheet
-    formula: (cash_and_investments + nz(receivables)) / pos(current_liabilities)
+    formula: (cash_and_investments + receivables) / pos(current_liabilities)
     unit: x
     better: higher
-    not_for: [financial, reit]
-    description: Cash, short-term investments and receivables over current liabilities.
+    not_for: [financial, reit, financials]
+    description: Cash, marketable securities and receivables over current liabilities. Not reported where the filer does not state its receivables.
   - id: equity_to_assets
     label: Equity / Assets
     family: Balance sheet
@@ -789,10 +836,108 @@ criteria:
       + 1.0 * revenue / pos(total_assets)
     unit: score
     better: higher
-    not_for: [financial, reit]
-    description: Altman's bankruptcy-risk score for public manufacturers. Above about 3 is conventionally safe and below 1.8 distressed. It was fitted on industrial companies and is not reported for banks or REITs.
+    not_for: [financial, reit, utilities, financials]
+    description: Altman's bankruptcy-risk score for public manufacturers. Above about 3 is conventionally safe and below 1.8 distressed. It was fitted on industrial companies and is not reported for banks, REITs or regulated utilities.
+
+  # ============================== BANKS, INSURERS AND PROPERTY COMPANIES
+  - id: rotce
+    label: Return on tangible equity
+    family: Financials and property
+    formula: net_income / pos((tangible_equity + prev(tangible_equity)) / 2)
+    unit: pct
+    better: higher
+    only_for: [bank, insurer, financial]
+    description: Trailing net income over average equity less goodwill and intangibles. The return a bank earns on the capital that can absorb a loss. Preferred stock is not netted out, which reads a little low for a bank that has issued it.
+  - id: efficiency_ratio
+    label: Efficiency ratio
+    family: Financials and property
+    formula: noninterest_expense / pos(bank_revenue)
+    unit: pct
+    better: lower
+    only_for: [bank]
+    description: Non-interest expense over net interest income plus non-interest income. What it costs a bank to earn a dollar of revenue.
+  - id: fee_income_share
+    label: Fee income share
+    family: Financials and property
+    formula: noninterest_income / pos(bank_revenue)
+    unit: pct
+    better: neutral
+    only_for: [bank]
+    description: Non-interest income as a share of revenue. A bank that lives on fees is less exposed to the rate cycle than one that lives on its margin.
+  - id: provision_burden
+    label: Provisions / Pre-provision profit
+    family: Financials and property
+    formula: credit_provision / pos(bank_revenue - noninterest_expense)
+    unit: pct
+    better: lower
+    only_for: [bank]
+    description: The charge for expected loan losses as a share of profit before it. How much of what the bank earns its lending is giving back.
+  - id: loans_to_deposits
+    label: Loans / Deposits
+    family: Financials and property
+    formula: loans / pos(deposits)
+    unit: pct
+    better: neutral
+    only_for: [bank]
+    description: Loans over deposits. Low means deposits to spare; above 100% means lending funded in the market.
+  - id: tangible_book_growth_5y
+    label: Tangible book value growth, 5-year
+    family: Financials and property
+    formula: cagr(tangible_equity / pos(shares_diluted), 5)
+    unit: pct
+    better: higher
+    only_for: [bank, insurer, financial]
+    description: Compound growth of tangible equity per share across five fiscal years. For a balance-sheet business this is the nearest thing to compounding.
+  - id: loss_ratio
+    label: Claims / Premiums
+    family: Financials and property
+    formula: claims_incurred / pos(premiums_earned)
+    unit: pct
+    better: lower
+    only_for: [insurer]
+    description: Claims and benefits incurred over premiums earned. It is the loss ratio for a property insurer and reads above 100% for a life insurer, which pays claims out of investment income as well; compare within one kind. A combined ratio needs underwriting expenses, which filers do not tag consistently, and is not built.
+  - id: price_to_ffo
+    label: Price / FFO
+    family: Financials and property
+    formula: market_cap / pos(ffo)
+    unit: x
+    better: lower
+    only_for: [reit]
+    description: Market value over funds from operations - net income plus depreciation and amortisation, less gains on property sales. The multiple a property company is valued on, because depreciation of buildings makes its P/E meaningless.
+  - id: ffo_payout
+    label: Dividends / FFO
+    family: Financials and property
+    formula: dividends_paid / pos(ffo)
+    unit: pct
+    better: lower
+    only_for: [reit]
+    description: Dividends over funds from operations. Realty Income pays out twice its net income and about three quarters of this.
+  - id: ffo_growth_5y
+    label: FFO per share growth, 5-year
+    family: Financials and property
+    formula: cagr(ffo / pos(shares_diluted), 5)
+    unit: pct
+    better: higher
+    only_for: [reit]
+    description: Compound growth of funds from operations per share across five fiscal years. Per share, because a property company grows by issuing shares.
 
   # ===================================================== ACCOUNTING FLAGS
+  - id: profit_above_operations
+    label: Net income / After-tax operating profit
+    family: Accounting flags
+    formula: net_income / pos(nopat)
+    unit: ratio
+    better: lower
+    not_for: [financial, reit]
+    description: Trailing net income over operating profit after tax. Interest should make it a little under 1. Well above 1 means profit that did not come from operations - a gain on a sale, a revaluation, a tax benefit - and a P/E built on it is cheaper than the business is.
+  - id: operating_profit_vs_history
+    label: Operating profit / Own 3-year median
+    family: Accounting flags
+    formula: ebit / pos(med(fy(ebit), 3))
+    unit: ratio
+    better: neutral
+    not_for: [financial]
+    description: Trailing operating profit over the median of the last three fiscal years. Around 1 is a business earning what it usually earns; above 2 is a year its returns and multiples should not be judged on without knowing why.
   - id: dso
     label: Days sales outstanding
     family: Accounting flags
@@ -880,7 +1025,7 @@ criteria:
     unit: pct
     better: lower
     not_for: [financial]
-    description: Trailing net income less operating cash flow, over average total assets (Sloan). The wider the gap between reported profit and cash, the worse later returns have tended to be.
+    description: Trailing net income less operating cash flow, over average total assets. This is the cash-flow form of Sloan's accrual measure; his 1996 paper builds it from balance-sheet changes. The wider the gap between reported profit and cash, the worse later returns have tended to be.
   - id: cash_backing
     label: Operating cash flow / Net income
     family: Accounting flags
@@ -906,7 +1051,7 @@ criteria:
     unit: score
     better: lower
     not_for: [financial, reit]
-    description: Beneish's eight-ratio model of earnings manipulation, on the last two fiscal years. Above about -1.78 is the conventional flag. It is a statistical fingerprint, not an accusation.
+    description: Beneish's eight-ratio model of earnings manipulation on the last two fiscal years, with his 1999 coefficients; above about -1.78 is the conventional flag. Accruals here are net income less operating cash flow, and depreciation includes amortisation. Not scored where last year's receivables were under 1% of revenue, which measures an acquisition. A statistical fingerprint, not an accusation.
   - id: tax_rate_gap
     label: Tax rate departure from own history
     family: Accounting flags
@@ -1043,6 +1188,27 @@ criteria:
     unit: pct
     better: neutral
     description: Shares sold short at the latest FINRA settlement date, over shares outstanding.
+  - id: dollar_volume
+    label: Value traded a day
+    family: Market
+    formula: dollar_volume_20d
+    unit: usd
+    better: neutral
+    description: Average closing price times shares traded, over the last twenty sessions. What changes hands in a day, which is what decides how large a position can be put on or taken off.
+  - id: days_to_trade_1pct
+    label: Days of trading in 1% of the company
+    family: Market
+    formula: 0.01 * market_cap / pos(dollar_volume_20d)
+    unit: days
+    better: neutral
+    description: One percent of the market value over the value traded a day. A rough measure of how crowded the exit is - a holder of 1% trading a fifth of the volume needs five times this many days.
+  - id: next_report_days
+    label: Days to next results, estimated
+    family: Market
+    formula: next_report_days
+    unit: days
+    better: neutral
+    description: Days until the next results announcement, estimated as last year's announcement for the same quarter moved on 52 weeks. From the SEC filing index, not a company calendar, so it can be a few days out.
   - id: days_to_cover
     label: Days to cover
     family: Market

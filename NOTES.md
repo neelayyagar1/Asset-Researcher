@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1304 tests, no network, about two minutes. Every fix below was
+1355 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1054,14 +1054,120 @@ the page names which. Your own formula criteria have none either.
   criterion carries an arrow for which way is better, and the key says
   why some are plain: green is the top third, red the bottom third.
 
-**To look at.** Moderna's price rises 177% in one day (18 August 2026)
-in the provider's data, and its market value agrees with the provider's
-own. I could not confirm it against a second source.
+**Moderna's one-day rise, checked.** Its price goes from $62.96 to
+$174.38 on 19 August 2026 in the price provider's data, on 199 million
+shares against a usual 4 to 8 million, and trades between $133 and $175
+in the days after. The second provider's quote on 22 December is
+$245.46 against the first's close of $245.66 the day before, so two
+independent sources agree on where it is. The move is in the data
+twice, and the year-ago test now leads with the typical company, so one
+stock cannot carry a quarter either way.
 
 Research behind the choice of sections: FactSet Alpha Testing and
 Portfolio123 (quantile returns, rank correlation), AQR's "Quality Minus
 Junk" (the price of quality), Mauboussin (expectations in the price),
 Sloan and Beneish (accruals), Cohen, Malloy and Pomorski (insiders).
+
+## The user panel (24 December 2026)
+
+Six reviewers went through the running app and the code, each as one of
+the people this is for: a fundamental PM, a systematic PM, a
+quantamental fund founder, an equity analyst, a trader and a quant
+researcher. All six said they would take the meeting, for the same two
+reasons: the screen reports its own failed year-ago test, and the
+point-in-time data handling is done properly. They also agreed on what
+was wrong. Everything below is fixed and has a test
+(`tests/test_screener_review.py`) unless it says otherwise.
+
+**Figures that were wrong**
+
+- **Lowe's Beneish score of 7.25.** Its receivables went from $94m to
+  $1.09bn in a year: a business bought, not sales invented. The score is
+  not given where last year's receivables were under 1% of revenue.
+- **No EBITDA for 75 companies**, Microsoft and Alphabet among them.
+  They file depreciation and amortisation as two lines. Both are read
+  now and added where the combined line is absent.
+- **"Growth delivered" was a rate between two single years** of free
+  cash flow. It is now between two three-year averages four years apart,
+  and blank from a base under 2% of revenue.
+- **Pairs** had no floor on the dearer side's yield, which gave
+  "130.6x". The dearer side must earn 1% on its price, the two must be
+  in one industry group, and each side shows its flags.
+- **Momentum had no reading a year ago.** The provider keeps exactly two
+  years of prices, four sessions too few. The test now starts on the
+  first day that has one (26 Dec 2025 at the time of writing) and gives
+  the date.
+- **Financials.** "Financial" covered BlackRock, CME and Aon, which
+  have ordinary income statements and were blank on most of the screen.
+  A financial company is now a bank, an insurer, or an ordinary
+  business. Health insurers stay with insurers: their cash backs claims,
+  and treating it as spare cash put Humana at the top of a quality
+  screen. Banks, insurers and REITs have ten criteria of their own
+  (efficiency ratio, return on tangible equity, price to FFO and so on).
+- **Leases** were in invested capital and not in leverage. There is a
+  lease-adjusted leverage criterion. Enterprise value is unchanged,
+  because operating profit is already after rent.
+- **Apple read as a net borrower.** Long-term marketable securities now
+  come off the debt.
+- Price to book and debt to equity are blank on a sliver of equity; a
+  missing receivable is no longer read as zero; an unknown Piotroski
+  test is no longer a failed one; negatives are written one way.
+
+**Claims that said more than the evidence**
+
+- **"11 of 25 stay however the weights are moved"** counted 90% of
+  runs. It says "at least nine reweightings out of ten" and gives the
+  number that never leave.
+- **The year-ago test** leads with the typical (median) name, because
+  one stock moved a quartile's average by ten points. The gap carries
+  the range it falls in when the same companies are drawn again, is
+  given again within sectors, and is not coloured where chance alone
+  would explain it. Each criterion is tested on its own, and the whole
+  test is run again on each of the last four quarters.
+- **"Who is betting against"** is now two lists: someone positioned
+  against the name, and marks on the accounts. A screen's own criteria
+  are left out of its tests, and a name with no figure is "untested",
+  not clean.
+- The return now includes dividends.
+
+**The short screen** reads the right way round: the suspect end is red,
+the labels say "more suspect", and a top quarter that lags is the screen
+working. A screen has a side, set under More options.
+
+**The table.** Columns sort. Rank, star and company stay put when the
+criteria scroll. The company panel lies over the table and no longer
+squeezes it to nothing. Filters are at the top of the rail. One click on
+a sector shows only that sector. There is a find box, a Columns menu
+(price chart, returns, value traded, short interest, next results), a
+shortlist kept in the browser, and Copy tickers. Coming back from a
+company keeps your row and your place.
+
+**Portfolio.** Shorts are read as shorts: net and gross, a score for
+each side, and whether the shorts belong on the other side. Weights that
+add to 100 or less are kept as typed. It lists what stands against each
+holding and what the screen ranks highly that you do not hold. Sector
+mix is against market value.
+
+**Company page.** Price, revenue, EPS, a price chart and an estimated
+next results date. Banks, REITs and utilities are judged against their
+own sector by default. Peers are by industry, then size. New sections:
+what stands against it, what the price expects, what has changed in a
+year, where the cash has gone, links to the filings, ten years of
+statements, and "Behind a figure" (formula, inputs, ten-year history).
+
+**Not built, and why**
+
+- Quarterly figures (eight quarters of margins and working capital).
+  The store keeps trailing twelve months and fiscal years, not single
+  quarters.
+- A longer valuation history. Prices are held for two years, so a
+  company's multiple is set against its own past year only.
+- Rebuilding last year's index membership. The repository has ticker
+  renames, not index additions and deletions.
+- Cross-sectional functions in the formula box (rank, sector median),
+  sector neutrality per criterion, a bank's net interest margin and
+  capital ratios, an insurer's combined ratio, segment data, and
+  history for short interest (two settlement dates are on file).
 
 ## Small things seen on a read-through (24 December 2026)
 
@@ -1483,7 +1589,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 431 tests on the screen, no network, in the main suite. The
+- 482 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

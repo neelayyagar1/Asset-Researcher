@@ -1,10 +1,11 @@
 """How a criterion's value is printed.
 
-Published-research conventions, the same ones the research note uses,
-because a reader moves between the two products and a figure should not
-change its clothes on the way: negatives in parentheses, multiples to
-one decimal with a trailing x, an em dash for a value that is absent,
-and never a bare "nan" or "None".
+One way, everywhere in the screen: a minus sign for a negative, multiples
+to one decimal with a trailing x, an em dash for a value that is absent,
+and never a bare "nan" or "None". Negatives used to be in parentheses in
+the tables and behind a minus sign in the Analysis; a reader going from
+one to the other should not have to translate. A figure that rounds to
+nothing carries no sign: "(0.0%)" said a company had shrunk by nothing.
 """
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ NOT_APPLICABLE = "n/a"
 
 
 def _wrap(text: str, negative: bool) -> str:
-    return f"({text})" if negative else text
+    if negative and any(ch in "123456789" for ch in text):
+        return f"\u2212{text}"
+    return text
 
 
 def value(x: float | None, unit: str) -> str:
@@ -25,7 +28,10 @@ def value(x: float | None, unit: str) -> str:
     negative = x < 0
     size = abs(x)
     if unit == "pct":
-        return _wrap(f"{size * 100:,.1f}%", negative)
+        # Insider selling is a few hundredths of a percent of a company,
+        # and every one of them printed as 0.0%.
+        digits = 2 if 0 < size < 0.0005 else 1
+        return _wrap(f"{size * 100:,.{digits}f}%", negative)
     if unit == "x":
         return _wrap(f"{size:,.1f}x", negative)
     if unit == "usd":

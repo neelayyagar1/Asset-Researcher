@@ -107,6 +107,14 @@ def screens(panel: Panel) -> list[Recipe]:
         Recipe(picks=[Pick(ids[4], 10.0), Pick(ids[0], 10.0)], method="zscore",
                within_sector=True),
         Recipe(picks=[Pick(ids[4], 10.0)], method="zscore"),
+        # a missing figure read as the middle of the group, or the worst
+        Recipe(picks=[Pick(c, 10.0) for c in ids[:6]], missing="middle"),
+        Recipe(picks=[Pick(c, w) for c, w in zip(ids[:6], (25, 10, 10, 15, 30, 10))],
+               missing="worst", min_coverage=0.2),
+        Recipe(picks=[Pick(c, 10.0) for c in ids[:5]], method="zscore", missing="worst"),
+        Recipe(picks=[Pick(c, 10.0) for c in ids[:4]], combine="geometric", missing="middle"),
+        Recipe(picks=[Pick(c, 10.0) for c in ids[:4]], combine="weakest", missing="worst",
+               side="short"),
     ]
     for _ in range(25):
         picked = rng.sample(ids[:-1], rng.randint(1, 7))

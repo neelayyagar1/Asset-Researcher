@@ -490,3 +490,117 @@ items:
     unit: shares
     taxonomy: dei
     tags: [EntityCommonStockSharesOutstanding]
+
+  # ------------------------------------------------- depreciation, in parts
+  # 75 of the 500 file no combined depreciation-and-amortisation line:
+  # Microsoft, Alphabet, Oracle and Merck among them state depreciation
+  # and the amortisation of intangibles separately. The derived item adds
+  # the two where the combined line is absent, which is a floor - a
+  # finance-lease amortisation tagged a third way is left out.
+  depreciation:
+    label: Depreciation
+    kind: flow
+    unit: USD
+    tags:
+      - Depreciation
+      - DepreciationNonproduction
+  amortization_intangibles:
+    label: Amortisation of intangibles
+    kind: flow
+    unit: USD
+    tags:
+      - AmortizationOfIntangibleAssets
+      - AdjustmentForAmortization
+
+  # Securities held for more than a year. Apple keeps most of its cash
+  # here, and without it reads as a net borrower. Marketable-security
+  # tags only: `LongTermInvestments` also carries stakes in affiliates,
+  # which are not cash.
+  long_term_securities:
+    label: Long-term marketable securities
+    kind: stock
+    unit: USD
+    tags:
+      - MarketableSecuritiesNoncurrent
+      - AvailableForSaleSecuritiesDebtSecuritiesNoncurrent
+      - AvailableForSaleSecuritiesNoncurrent
+
+  # Rent, for leverage read the way a rating agency reads a retailer.
+  operating_lease_cost:
+    label: Operating lease cost
+    kind: flow
+    unit: USD
+    tags:
+      - OperatingLeaseCost
+      - OperatingLeaseExpense
+
+  # --------------------------------------------------------------- banks
+  net_interest_income:
+    label: Net interest income
+    kind: flow
+    unit: USD
+    tags:
+      - InterestIncomeExpenseNet
+      - InterestIncomeExpenseAfterProvisionForLoanLoss
+  noninterest_income:
+    label: Non-interest income
+    kind: flow
+    unit: USD
+    tags: [NoninterestIncome]
+  noninterest_expense:
+    label: Non-interest expense
+    kind: flow
+    unit: USD
+    tags: [NoninterestExpense]
+  credit_provision:
+    label: Provision for credit losses
+    kind: flow
+    unit: USD
+    tags:
+      - ProvisionForCreditLosses
+      - ProvisionForLoanLeaseAndOtherLosses
+      - ProvisionForLoanAndLeaseLosses
+      - ProvisionForLoanLossesExpensed
+      - FinancingReceivableCreditLossExpenseReversal
+  loans:
+    label: Loans
+    kind: stock
+    unit: USD
+    tags:
+      - LoansAndLeasesReceivableNetReportedAmount
+      - FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss
+      - NotesReceivableNet
+  deposits:
+    label: Deposits
+    kind: stock
+    unit: USD
+    tags: [Deposits]
+
+  # ------------------------------------------------------------ insurers
+  premiums_earned:
+    label: Premiums earned
+    kind: flow
+    unit: USD
+    tags:
+      - PremiumsEarnedNet
+      - PremiumsEarnedNetPropertyAndCasualty
+  claims_incurred:
+    label: Claims and benefits
+    kind: flow
+    unit: USD
+    tags:
+      - PolicyholderBenefitsAndClaimsIncurredNet
+      - IncurredClaimsPropertyCasualtyAndLiability
+      - LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseIncurredClaims1
+
+  # --------------------------------------------------------- real estate
+  # Gains on selling property, which funds from operations leaves out.
+  property_sale_gains:
+    label: Gains on property sales
+    kind: flow
+    unit: USD
+    tags:
+      - GainLossOnSaleOfProperties
+      - GainsLossesOnSalesOfInvestmentRealEstate
+      - GainLossOnDispositionOfRealEstateDiscontinuedOperations
+      - GainLossOnSaleOfPropertyPlantEquipment

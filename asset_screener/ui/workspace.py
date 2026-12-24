@@ -27,7 +27,8 @@ _component = None
 
 
 def payload(panel, then: dict | None = None, notes: dict | None = None,
-            researcher: str = "") -> dict:
+            researcher: str = "", periods: list[dict] | None = None,
+            charts: dict | None = None, dates: dict | None = None) -> dict:
     """The panel as the workspace reads it: one row of values per
     criterion, in company order. Floats are sent whole - a rounded value
     can change a tie, and a changed tie is a different ranking.
@@ -36,7 +37,11 @@ def payload(panel, then: dict | None = None, notes: dict | None = None,
     since (asset_screener/history.py), laid out the same way so the same
     screen can be scored on it. `notes` is what Asset Researcher has
     written, by ticker. The Analysis view reads both; without them it
-    leaves those parts out."""
+    leaves those parts out.
+
+    `periods` are shorter slices of the same kind, one per quarter the
+    price history allows, for the quarter-by-quarter test. `charts` is a
+    year of weekly closes by ticker, for the price column."""
     tickers = [c.ticker for c in panel.companies]
     index = {t: i for i, t in enumerate(tickers)}
     criteria, values = [], []
@@ -56,7 +61,10 @@ def payload(panel, then: dict | None = None, notes: dict | None = None,
     out = {
         "as_of": panel.as_of,
         "companies": [
-            {"t": c.ticker, "n": display_name(c.name), "s": c.sector}
+            # g: the SEC's industry group, the first two digits of its
+            # code. Finer than a sector, for pairing like with like.
+            {"t": c.ticker, "n": display_name(c.name), "s": c.sector,
+             "g": (getattr(c, "sic", "") or "")[:2]}
             for c in panel.companies
         ],
         "crit": criteria,
@@ -70,9 +78,35 @@ def payload(panel, then: dict | None = None, notes: dict | None = None,
                 for cid in panel.criteria
             ],
             "ret": [_finite(then["returns"].get(t)) for t in tickers],
+            # how many of those returns carry a dividend, for the caption
+            "paid": len(then.get("dividends") or {}),
         }
+    if periods:
+        # Six figures is more than the test can tell apart, and these
+        # are four more panels on the wire.
+        out["periods"] = [
+            {
+                "as_of": p["as_of"], "end": p["end"],
+                "V": [
+                    [_short(p["values"].get(cid, {}).get(t)) for t in tickers]
+                    for cid in panel.criteria
+                ],
+                "ret": [_short(p["returns"].get(t)) for t in tickers],
+            }
+            for p in periods
+        ]
+    if charts:
+        out["spark"] = [charts.get(t) for t in tickers]
+    if dates:
+        out["dates"] = {k: v for k, v in dates.items() if v}
     if notes:
-        out["notes"] = {t: notes[t] for t in tickers if t in notes}
+        # Each note's own address in the researcher, so a ranked name is
+        # one click from what has been written about it.
+        out["notes"] = {
+            t: {**notes[t], "url": f"{researcher}/?view=report&s={notes[t]['slug']}"
+                if researcher and notes[t].get("slug") else ""}
+            for t in tickers if t in notes
+        }
         out["researcher"] = researcher
     return out
 
@@ -81,6 +115,11 @@ def _finite(x):
     if x is None or not isinstance(x, (int, float)) or not math.isfinite(x):
         return None
     return float(x)
+
+
+def _short(x):
+    x = _finite(x)
+    return None if x is None else float(f"{x:.6g}")
 
 
 def render(**args):

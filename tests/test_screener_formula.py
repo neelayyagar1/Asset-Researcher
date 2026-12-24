@@ -91,7 +91,10 @@ def test_nz_and_coalesce_are_the_only_ways_to_supply_a_default():
 
 def test_unknown_is_not_treated_as_a_pass_or_a_fail():
     """Three-valued logic: an unknown input cannot satisfy a test."""
-    assert run("b(fy(revenue, 9) > 0)") == 0
+    # ...and b() does not turn it into a failed test either. It used to
+    # return 0 here, which took a point off a Piotroski score for every
+    # comparison the filings could not make.
+    assert run("b(fy(revenue, 9) > 0)") is None
     assert run("if_(fy(revenue, 9) > 0, 1, 2)") is None
     assert run("1 if (revenue > 100 and fy(revenue, 9) > 0) else 0") is None
     assert run("1 if (revenue > 100 or fy(revenue, 9) > 0) else 0") == 1

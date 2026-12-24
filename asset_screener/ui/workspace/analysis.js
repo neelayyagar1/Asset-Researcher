@@ -13,6 +13,9 @@
  *             insiders, the share price, or the accounts
  *   flaw      names held back by one criterion
  *   pairs     same sector, same score, very different price
+ *   overlap   whether the criteria are several signals or one, and which
+ *             familiar style the score is closest to
+ *   periods   the same test on each quarter the price history allows
  *   notes     what Asset Researcher has written about ranked companies
  *   left      who is not ranked, and why
  *
@@ -26,6 +29,22 @@
 })(typeof self !== "undefined" ? self : this, function (Scoring) {
   "use strict";
   var MIN_PAIR = 20, RUNS = 300, SEED = 20261223;
+  /* Resamples behind every "give or take". */
+  var DRAWS = 400;
+  /* A pair's dearer side must earn at least this on its price. Under it
+     the ratio of two yields is the ratio of something to almost nothing:
+     Micron against Datadog read 130.6x. */
+  var YIELD_FLOOR = 0.01;
+  /* Criteria that ARE a price. A screen ranking on one cannot also be
+     asked which of two names it scores alike is the cheaper. */
+  var PRICED = { ebit_yield: 1, ev_ebit: 1, ev_ebitda: 1, earnings_yield: 1, pe: 1, pe_normalised: 1, fcf_yield: 1, ev_fcf: 1,
+    ev_sales: 1, price_to_sales: 1, price_to_book: 1, implied_growth: 1, expectations_gap: 1 };
+  /* Familiar styles a score can turn out to be, each one library criterion. */
+  var STYLES = [
+    { id: "ebit_yield", name: "Value", flip: false }, { id: "momentum_12_1", name: "Momentum", flip: false },
+    { id: "roic", name: "Profitability", flip: false }, { id: "market_cap", name: "Size", flip: false },
+    { id: "volatility", name: "Low volatility", flip: true }
+  ];
   /* A reweighting moves each weight by up to this factor, either way. */
   var SWING = 2;
   /* Beneish's own line: above it, the accounts resemble a manipulator's. */
@@ -99,6 +118,48 @@
     return ctx.then;
   }
   function group(xs) { return { n: xs.length, mean: mean(xs), median: xs.length ? median(xs) : null }; }
+  function sorted(xs) { return xs.slice().sort(function (a, b) { return a - b; }); }
+  /* Each return less the average of its own sector, so a year in which
+     energy rose and retail fell does not pass for stock picking. A sector
+     with fewer than three names is set against the whole list. */
+  function withinSector(ctx, held, rets) {
+    var by = {}, all = mean(rets);
+    held.forEach(function (r, k) { var s = ctx.data.companies[r.i].s || ""; (by[s] = by[s] || []).push(rets[k]); });
+    return { rets: held.map(function (r, k) { var g = by[ctx.data.companies[r.i].s || ""]; return rets[k] - (g.length >= 3 ? mean(g) : all); }),
+      sectors: Object.keys(by).filter(function (s) { return by[s].length >= 3; })
+        .map(function (s) { return { s: s, n: by[s].length, mean: mean(by[s]) }; })
+        .sort(function (a, b) { return b.mean - a.mean || (a.s < b.s ? -1 : 1); }) };
+  }
+  /* The typical top-quarter name against the typical name. `rets` is in
+     rank order, best first. */
+  function lead(rets, size) { return median(rets.slice(0, size)) - median(rets); }
+  /* The middle 95% of a figure over DRAWS resamples of the companies,
+     each drawn with replacement and kept in rank order. One year of one
+     list is a sample, and this is how far the figure moves when the
+     sample is a different one. */
+  function band(rets, size, figure) {
+    var next = generator(SEED + 7), n = rets.length, seen = [];
+    for (var d = 0; d < DRAWS; d++) {
+      var pick = new Array(n);
+      for (var k = 0; k < n; k++) pick[k] = Math.floor(next() * n);
+      pick.sort(function (a, b) { return a - b; });
+      seen.push(figure(pick.map(function (j) { return rets[j]; }), size));
+    }
+    seen.sort(function (a, b) { return a - b; });
+    return [quantile(seen, 0.025), quantile(seen, 0.975)];
+  }
+  /* One period of the test: the screen as it stood, against what prices
+     did next. */
+  function tested(ctx, was, slice, recipe) {
+    var old = Scoring.score(was, recipe);
+    if (old.error || !old.rows || old.rows.length < 8) return null;
+    var held = old.rows.filter(function (r) { return slice.ret[r.i] != null; });
+    if (held.length < 8) return null;
+    var rets = held.map(function (r) { return slice.ret[r.i]; }), size = Math.floor(held.length / 4);
+    var inside = withinSector(ctx, held, rets), scores = held.map(function (r) { return r.score; });
+    return { old: old, held: held, rets: rets, size: size, inside: inside, scores: scores,
+      gap: lead(rets, size), gapInside: lead(inside.rets, size), ic: spearman(scores, rets), icInside: spearman(scores, inside.rets) };
+  }
 
   function past(ctx, recipe, res, N) {
     var was = thenContext(ctx);
@@ -109,11 +170,25 @@
       var row = then.V[ctx.index[p.criterion]];
       if (!row || !row.some(function (v) { return v != null; })) out.missing.push({ id: p.criterion, label: label(ctx, p.criterion) });
     });
-    if (old.error || !old.rows || old.rows.length < 8) return out;
-    var held = old.rows.filter(function (r) { return then.ret[r.i] != null; });
-    if (held.length < 8) return out;
-    out.ok = true; out.n = held.length; out.ranked = old.rows.length;
-    var size = Math.floor(held.length / 4), rets = held.map(function (r) { return then.ret[r.i]; });
+    var run = tested(ctx, was, then, recipe);
+    if (!run) return out;
+    var held = run.held, size = run.size, rets = run.rets;
+    out.ok = true; out.n = held.length; out.ranked = old.rows.length; out.short = recipe.side === "short";
+    out.gap = run.gap; out.gapBand = band(rets, size, lead);
+    out.inside = { gap: run.gapInside, band: band(run.inside.rets, size, lead), ic: run.icInside, sectors: run.inside.sectors };
+    /* A rank correlation of nothing has a standard error of one over the
+       root of n - 1. Twice that is the smallest figure worth reading. */
+    out.icBand = 1.96 / Math.sqrt(held.length - 1);
+    out.criteria = res.active.map(function (p) {
+      var ci = ctx.index[p.criterion], base = Scoring.normalised(was, ci, !!recipe.within_sector, res.method);
+      var flip = Scoring.directionOf(ctx, p) !== "higher", xs = [], ys = [], zs = [];
+      held.forEach(function (r, k) {
+        if (base[r.i] == null || was.na[ci][r.i]) return;
+        xs.push(flip ? -base[r.i] : base[r.i]); ys.push(rets[k]); zs.push(run.inside.rets[k]);
+      });
+      return { id: p.criterion, label: label(ctx, p.criterion), n: xs.length, ic: spearman(xs, ys), icInside: spearman(xs, zs),
+        band: xs.length > 1 ? 1.96 / Math.sqrt(xs.length - 1) : null };
+    });
     out.quarters = [0, 1, 2, 3].map(function (q) {
       return group(rets.slice(q * size, q === 3 ? held.length : (q + 1) * size)); });
     out.all = group(rets);
@@ -125,6 +200,7 @@
 
     // who has moved since
     var before = {}, now = {}; old.rows.forEach(function (r) { before[r.t] = r.rank; });
+    out.was = before;
     res.rows.forEach(function (r) { now[r.t] = r.rank; });
     var edge = Math.max(N, Math.floor(res.rows.length / 4)), moved = [];
     res.rows.forEach(function (r) {
@@ -132,15 +208,62 @@
       moved.push({ t: r.t, i: r.i, rank: r.rank, was: before[r.t], d: before[r.t] - r.rank, ret: then.ret[r.i],
         lag: then.ret[r.i] != null && then.ret[r.i] < out.all.median });
     });
-    out.up = moved.filter(function (m) { return m.rank <= edge && m.d > 0; })
-      .sort(function (a, b) { return b.d - a.d || a.rank - b.rank; }).slice(0, 6);
-    var oldEdge = Math.max(N, Math.floor(old.rows.length / 4));
-    out.down = moved.filter(function (m) { return m.was <= oldEdge && m.d < 0; })
-      .sort(function (a, b) { return a.d - b.d || a.was - b.was; }).slice(0, 6);
+    /* The headline counts the top N, so the lists are the top N: who is
+       in it now and was not, who was in it and is not. */
+    out.up = moved.filter(function (m) { return m.rank <= N && m.was > N; })
+      .sort(function (a, b) { return b.d - a.d || a.rank - b.rank; });
+    out.down = moved.filter(function (m) { return m.was <= N && m.rank > N; })
+      .sort(function (a, b) { return a.d - b.d || a.was - b.was; });
     var stayed = 0; res.rows.slice(0, N).forEach(function (r) { if (before[r.t] != null && before[r.t] <= N) stayed++; });
-    out.stayed = stayed; out.top = N;
-    out.quiet = moved.filter(function (m) { return m.rank <= edge && m.d > 0 && m.lag; }).length;
+    out.stayed = stayed; out.top = N; out.edge = edge;
+    /* Climbed into the top quarter while the price did less than the
+       typical company's: the filings moved and the market has not. */
+    var quiet = moved.filter(function (m) { return m.rank <= edge && m.d > 0 && m.lag; })
+      .sort(function (a, b) { return b.d - a.d || a.rank - b.rank; });
+    out.quiet = quiet.length; out.quietNames = quiet.slice(0, 10);
     return out;
+  }
+
+  /* The same test on each shorter period the price history allows. One
+     year is one draw; four quarters are four, and whether the screen led
+     in most of them says more than how far it led in one. */
+  function periods(ctx, recipe) {
+    var held = ctx.data.periods; if (!held || !held.length) return null;
+    if (!ctx.periods) ctx.periods = held.map(function (p) { return Scoring.context({ companies: ctx.data.companies, crit: ctx.data.crit, V: p.V }); });
+    var out = [];
+    held.forEach(function (p, k) {
+      var run = tested(ctx, ctx.periods[k], p, recipe); if (!run) return;
+      out.push({ as_of: p.as_of, end: p.end, n: run.held.length, gap: run.gap, gapInside: run.gapInside, ic: run.ic, icInside: run.icInside,
+        top: median(run.rets.slice(0, run.size)), all: median(run.rets) });
+    });
+    if (!out.length) return null;
+    var short = recipe.side === "short", led = out.filter(function (p) { return short ? p.gapInside < 0 : p.gapInside > 0; }).length;
+    return { names: out, led: led, short: short };
+  }
+
+  // ------------------------------------------------------------- overlap
+  /* Are the criteria several things or one thing counted several times,
+     and is the score a familiar style under another name? */
+  function overlap(ctx, rows, active) {
+    if (rows.length < MIN_PAIR) return null;
+    var twins = [];
+    for (var a = 0; a < active.length; a++) for (var b = a + 1; b < active.length; b++) {
+      var xs = [], ys = [];
+      rows.forEach(function (r) { if (r.parts[a] != null && r.parts[b] != null) { xs.push(r.parts[a]); ys.push(r.parts[b]); } });
+      var rho = spearman(xs, ys); if (rho == null) continue;
+      twins.push({ a: active[a].criterion, b: active[b].criterion, la: label(ctx, active[a].criterion), lb: label(ctx, active[b].criterion), rho: rho, n: xs.length });
+    }
+    twins.sort(function (x, y) { return Math.abs(y.rho) - Math.abs(x.rho) || (x.a < y.a ? -1 : 1); });
+    var styles = [];
+    STYLES.forEach(function (s) {
+      var ci = ctx.index[s.id]; if (ci == null) return;
+      var place = Scoring.normalised(ctx, ci, false, "percentile"), xs = [], ys = [];
+      rows.forEach(function (r) { if (place[r.i] != null && !ctx.na[ci][r.i]) { xs.push(r.score); ys.push(s.flip ? -place[r.i] : place[r.i]); } });
+      var rho = spearman(xs, ys); if (rho == null) return;
+      styles.push({ id: s.id, name: s.name, rho: rho, n: xs.length, own: active.some(function (p) { return p.criterion === s.id; }) });
+    });
+    styles.sort(function (x, y) { return Math.abs(y.rho) - Math.abs(x.rho); });
+    return { twins: twins, close: twins.filter(function (t) { return Math.abs(t.rho) >= 0.6; }), styles: styles };
   }
 
   // -------------------------------------------------------------- robust
@@ -157,7 +280,7 @@
       var next = generator(SEED), span = Math.log(SWING);
       for (var run = 0; run < RUNS; run++) {
         var w = weights.map(function (x) { return x * Math.exp((next() * 2 - 1) * span); });
-        var scored = rows.map(function (r) { return [combined(r.parts, w, combine, -1), r.t]; });
+        var scored = rows.map(function (r) { return [combined(r.used || r.parts, w, combine, -1), r.t]; });
         scored.sort(function (a, b) { return b[0] - a[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });
         for (k = 0; k < N; k++) count[scored[k][1]]++;
       }
@@ -168,6 +291,7 @@
     };
     out.names = rows.slice(0, N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, stay: count[r.t] / RUNS, lean: lean(r) }; });
     out.core = out.names.filter(function (x) { return x.stay >= 0.9; }).length;
+    out.always = out.names.filter(function (x) { return x.stay === 1; }).length;
     out.shaky = out.names.filter(function (x) { return x.stay < 0.5; }).sort(function (a, b) { return a.stay - b.stay || a.rank - b.rank; });
     out.knocking = rows.slice(N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, stay: count[r.t] / RUNS }; })
       .filter(function (x) { return x.stay >= 0.5; }).sort(function (a, b) { return b.stay - a.stay || a.rank - b.rank; }).slice(0, 5);
@@ -216,30 +340,48 @@
     { id: "late_filings", kind: "filings", above: 0 },
     { id: "restatement_notices", kind: "filings", above: 0 }
   ];
-  function against(ctx, rows, N) {
-    if (!N) return null;
-    var tests = TESTS.filter(function (t) { return ctx.index[t.id] != null && ctx.data.V[ctx.index[t.id]].some(function (v) { return v != null; }); })
+  /* What reads against one company, on every test with a figure for it.
+     `skip` holds criteria the screen itself ranks on: a screen built on
+     accruals would otherwise be told its top names have high accruals. */
+  function flagger(ctx, skip) {
+    var tests = TESTS.filter(function (t) { return !(skip && skip[t.id]) && ctx.index[t.id] != null && ctx.data.V[ctx.index[t.id]].some(function (v) { return v != null; }); })
       .map(function (t) { return { t: t, place: placeOf(ctx, t.id) }; });
-    if (!tests.length) return null;
-    var flagsOf = function (r) {
-      var out = [];
+    var read = function (i) {
+      var out = [], could = 0;
       tests.forEach(function (x) {
-        var t = x.t, v = valueOf(ctx, t.id, r.i), at = x.place[r.i];
-        if (v == null || ctx.na[ctx.index[t.id]][r.i]) return;
+        var t = x.t, v = valueOf(ctx, t.id, i), at = x.place[i];
+        if (v == null || ctx.na[ctx.index[t.id]][i]) return;
+        could++;
         if (t.high != null && !(at >= t.high)) return;
         if (t.low != null && !(at <= t.low)) return;
         if (t.above != null && !(v > t.above)) return;
         if (t.below != null && !(v < t.below)) return;
         out.push({ id: t.id, kind: t.kind, value: v, place: at });
       });
-      return out;
+      return { flags: out, tested: could };
     };
-    var flagged = 0; rows.forEach(function (r) { if (flagsOf(r).length) flagged++; });
-    var names = rows.slice(0, N).map(function (r) { return { t: r.t, i: r.i, rank: r.rank, flags: flagsOf(r) }; })
-      .filter(function (x) { return x.flags.length; });
-    var kinds = {}; names.forEach(function (x) { var seen = {}; x.flags.forEach(function (f) { if (!seen[f.kind]) { seen[f.kind] = 1; kinds[f.kind] = (kinds[f.kind] || 0) + 1; } }); });
+    return { tests: tests.map(function (x) { return x.t.id; }), read: read };
+  }
+  /* Short sellers, insiders and the price are someone positioned the
+     other way. The accounts and the filing record are not anybody's bet:
+     they are a reason to read further. The two are counted apart. */
+  var POSITIONED = { shorts: 1, price: 1, insiders: 1 };
+  function against(ctx, rows, active, N) {
+    if (!N) return null;
+    var own = {}, skipped = [];
+    active.forEach(function (p) { if (TESTS.some(function (t) { return t.id === p.criterion; })) { own[p.criterion] = 1; skipped.push({ id: p.criterion, label: label(ctx, p.criterion) }); } });
+    var f = flagger(ctx, own);
+    if (!f.tests.length) return null;
+    var flagged = 0; rows.forEach(function (r) { if (f.read(r.i).flags.length) flagged++; });
+    var top = rows.slice(0, N).map(function (r) { var x = f.read(r.i); return { t: r.t, i: r.i, rank: r.rank, flags: x.flags, tested: x.tested }; });
+    var names = top.filter(function (x) { return x.flags.length; });
+    var has = function (x, positioned) { return x.flags.some(function (g) { return !!POSITIONED[g.kind] === positioned; }); };
+    var kinds = {}; names.forEach(function (x) { var seen = {}; x.flags.forEach(function (g) { if (!seen[g.kind]) { seen[g.kind] = 1; kinds[g.kind] = (kinds[g.kind] || 0) + 1; } }); });
     var out = { n: N, names: names, clear: N - names.length, kinds: kinds, listFlagged: flagged, list: rows.length,
-      tests: tests.map(function (x) { return x.t.id; }), buying: [], contrary: [] };
+      positioned: names.filter(function (x) { return has(x, true); }), accounts: names.filter(function (x) { return has(x, false); }),
+      /* Not flagged, and not read on every test either: clean is not the word. */
+      partly: top.filter(function (x) { return !x.flags.length && x.tested < f.tests.length; }).length,
+      tests: f.tests, own: skipped, buying: [], contrary: [] };
     if (ctx.index.insider_cluster != null) {
       var buyers = function (r) { return valueOf(ctx, "insider_cluster", r.i); };
       out.buying = rows.slice(0, N).filter(function (r) { return buyers(r) >= 2; })
@@ -263,7 +405,7 @@
       var worst = -1, have = 0;
       r.parts.forEach(function (p, k) { if (p == null) return; have++; if (worst < 0 || p < r.parts[worst]) worst = k; });
       if (have < 3 || r.parts[worst] > weak) return;
-      var s = combined(r.parts, weights, combine, worst), would = 1;
+      var s = combined(r.used || r.parts, weights, combine, worst), would = 1;
       for (var k = 0; k < scores.length && scores[k] > s; k++) would++;
       if (would > N) return;
       out.push({ t: r.t, i: r.i, rank: r.rank, would: would, id: active[worst].criterion,
@@ -278,21 +420,33 @@
      screen scores alike and the market prices very differently. The price is operating profit over
      enterprise value, or net earnings over market value where a company
      has no operating profit to speak of. */
-  function pairs(ctx, rows, method) {
+  function pairs(ctx, rows, active, combine, method) {
     var id = ctx.index.ebit_yield != null ? "ebit_yield" : ctx.index.earnings_yield != null ? "earnings_yield" : null;
     if (!id || rows.length < 8) return null;
-    var near = method === "zscore" ? 0.15 : 3, half = rows.slice(0, Math.ceil(rows.length / 4)), by = {};
+    /* Where the screen ranks on price, "scores alike" is judged on the
+       rest of it. Otherwise equal scores and a higher yield only mean a
+       lower standing somewhere else, which is arithmetic and not a find. */
+    var weights = active.map(function (p) { return PRICED[p.criterion] ? 0 : p.weight; });
+    var priced = active.filter(function (p) { return PRICED[p.criterion]; }).map(function (p) { return label(ctx, p.criterion); });
+    if (!weights.some(function (x) { return x > 0; })) return { id: id, label: label(ctx, id), names: [], priced: priced, all: true };
+    var like = function (r) { return priced.length ? combined((r.used || r.parts).map(function (p, k) { return weights[k] > 0 ? p : null; }), weights, combine, -1) : r.score; };
+    var near = method === "zscore" ? 0.15 : 3, half = rows.slice(0, Math.ceil(rows.length / 4)), by = {}, f = flagger(ctx, null);
     half.forEach(function (r) {
-      var y = valueOf(ctx, id, r.i); if (y == null || !(y > 0)) return;
-      var s = ctx.data.companies[r.i].s; (by[s] = by[s] || []).push({ t: r.t, i: r.i, rank: r.rank, score: r.score, y: y });
+      var y = valueOf(ctx, id, r.i), s = like(r); if (y == null || !(y > 0) || s == null) return;
+      /* One sector AND one industry group (the first two digits of the
+         SEC's industry code), so a chip maker is not paired with a
+         software company because both are "Technology". */
+      var c = ctx.data.companies[r.i], key = c.s + "|" + (c.g || "");
+      (by[key] = by[key] || []).push({ t: r.t, i: r.i, rank: r.rank, score: s, y: y, flags: f.read(r.i).flags.length, sector: c.s });
     });
     var found = [];
-    Object.keys(by).forEach(function (s) {
-      var g = by[s];
+    Object.keys(by).forEach(function (key) {
+      var g = by[key];
       for (var a = 0; a < g.length; a++) for (var b = a + 1; b < g.length; b++) {
         if (Math.abs(g[a].score - g[b].score) > near) continue;
         var cheap = g[a].y >= g[b].y ? g[a] : g[b], dear = cheap === g[a] ? g[b] : g[a];
-        found.push({ sector: s, cheap: cheap, dear: dear, ratio: cheap.y / dear.y });
+        if (dear.y < YIELD_FLOOR) continue;
+        found.push({ sector: cheap.sector, cheap: cheap, dear: dear, ratio: cheap.y / dear.y });
       }
     });
     found.sort(function (x, y) { return y.ratio - x.ratio || x.cheap.rank - y.cheap.rank; });
@@ -301,7 +455,7 @@
       if (out.length >= 5 || p.ratio < 1.5 || used[p.cheap.t] || used[p.dear.t]) return;
       used[p.cheap.t] = used[p.dear.t] = true; out.push(p);
     });
-    return { id: id, label: label(ctx, id), near: near, names: out };
+    return { id: id, label: label(ctx, id), near: near, names: out, priced: priced, floor: YIELD_FLOOR };
   }
 
   // --------------------------------------------------------------- notes
@@ -348,17 +502,21 @@
     return {
       n: rows.length, top: N, method: res.method, combine: combine,
       past: N ? past(ctx, recipe, res, N) : null,
+      periods: N ? periods(ctx, recipe) : null,
+      overlap: overlap(ctx, rows, active),
+      short: recipe.side === "short",
       robust: robust(ctx, rows, active, combine, N),
       equal: equal(rows, N),
       price: price(ctx, rows, active, N),
-      against: against(ctx, rows, N),
+      against: against(ctx, rows, active, N),
       flaw: flaw(ctx, rows, active, combine, res.method, N),
-      pairs: pairs(ctx, rows, res.method),
+      pairs: pairs(ctx, rows, active, combine, res.method),
       notes: notes(ctx, res),
       left: left(ctx, recipe, res, active)
     };
   }
 
   return { build: build, ranks: ranks, spearman: spearman, quantile: quantile, combined: combined,
-    topCount: topCount, RUNS: RUNS, SEED: SEED, SWING: SWING, BENEISH: BENEISH, TESTS: TESTS };
+    topCount: topCount, flagger: flagger, RUNS: RUNS, SEED: SEED, SWING: SWING, BENEISH: BENEISH, TESTS: TESTS,
+    DRAWS: DRAWS, YIELD_FLOOR: YIELD_FLOOR, PRICED: PRICED, STYLES: STYLES };
 });

@@ -167,3 +167,31 @@ overrides:
   TMO: Health Care
   WAT: Health Care
   VEEV: Health Care
+
+# WHICH STATEMENTS A FINANCIAL COMPANY FILES.
+#
+# The researcher calls everything with a 6xxx code "financial", which is
+# right for a bank and wrong for BlackRock, CME, Aon and UnitedHealth:
+# they have revenue, operating profit and ordinary debt, and blanking
+# their margins and enterprise multiples left them out of most screens
+# for no reason. A code in `ordinary` is read as a standard company. A
+# bank and an insurer keep the financial exclusions and gain criteria of
+# their own. Tickers are the exceptions the codes get wrong.
+financial_models:
+  bank: [[6020, 6036]]
+  # Health plans stay with the insurers. Their income statement is an
+  # ordinary one, but the cash and investments on their balance sheet
+  # back claims they owe, and netting it off as spare cash gave Humana a
+  # 30% return on capital and the top of a quality screen.
+  insurer: [[6311, 6399]]
+  ordinary: [[6200, 6200], [6282, 6282], [6411, 6411]]
+  tickers:
+    BLK: standard     # filed as a broker-dealer, is an asset manager
+    COIN: standard
+    AXP: bank         # card lenders: interest income, provisions, deposits
+    SYF: bank
+    BX: financial     # consolidate the funds they manage
+    KKR: financial
+    APO: financial
+    ARES: financial
+    AMP: financial

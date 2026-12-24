@@ -19,11 +19,33 @@ _TICKER = re.compile(r"^[A-Z][A-Z0-9]{0,5}([.\-/ ][A-Z]{1,2})?$")
 
 @dataclass
 class Holdings:
-    weights: dict[str, float] = field(default_factory=dict)  # sums to 1
+    # Signed: a short is negative. Their sizes add to 1, long and short
+    # together, unless `stated` - then each is the percentage typed.
+    weights: dict[str, float] = field(default_factory=dict)
     unknown: list[str] = field(default_factory=list)   # not in the universe
     rejected: list[str] = field(default_factory=list)  # not a ticker at all
     unpriced: list[str] = field(default_factory=list)  # shares, and no price
-    short: list[str] = field(default_factory=list)     # a negative size
+    short: list[str] = field(default_factory=list)     # held short
+    # The numbers were percentages of a book and add to 100 or less, so
+    # they are kept as typed. An 8% position is 8%, not 22.9% of the six
+    # names somebody happened to paste.
+    stated: bool = False
+
+    @property
+    def gross(self) -> float:
+        return sum(abs(w) for w in self.weights.values())
+
+    @property
+    def net(self) -> float:
+        return sum(self.weights.values())
+
+    @property
+    def long(self) -> dict[str, float]:
+        return {t: w for t, w in self.weights.items() if w > 0}
+
+    @property
+    def shorts(self) -> dict[str, float]:
+        return {t: -w for t, w in self.weights.items() if w < 0}
 
 
 def normalise_ticker(raw: str) -> str:
@@ -43,6 +65,7 @@ def _as_number(token: str) -> float | None:
 
 def parse_holdings(
     text: str, universe: set[str], prices: dict[str, float] | None = None,
+    percentages: bool = False,
 ) -> Holdings:
     """Read a pasted list of holdings.
 
@@ -65,6 +88,12 @@ def parse_holdings(
     positions. Pass `prices` to say the numbers are share counts; each
     is multiplied by its price first, and a holding with no price is
     left out and named rather than sized by a guess.
+
+    A negative size is a short, kept as one: its weight is negative and
+    it is read on the other side of the book. `percentages` says the
+    numbers are percentages of a whole book; where they add to 100 or
+    less they are kept as typed, because the names pasted are seldom
+    the whole of it.
     With no numbers, or with numbers on only some positions, they are
     equal: a list that sizes half its names is not a portfolio anyone
     means, and equal weights are the one reading that does not guess.
@@ -77,21 +106,16 @@ def parse_holdings(
             if ticker not in out.unknown:
                 out.unknown.append(ticker)
             return
-        if size is not None and size < 0:
-            # A short is not a smaller long. Reading -50 as 50 scored a
-            # book as owning what it was betting against.
-            if ticker not in out.short:
-                out.short.append(ticker)
-            return
         if size == 0:
             # Written down as nothing held. Not the same as unsized.
             return
         if ticker in sizes:
-            # The same name twice is one position.
+            # The same name twice is one position, and a long and a short
+            # of it net off.
             if sizes[ticker] is not None and size is not None:
-                sizes[ticker] += abs(size)
+                sizes[ticker] += size
             return
-        sizes[ticker] = abs(size) if size is not None else None
+        sizes[ticker] = size
 
     # "1,250" is one number - but only where the number does not itself
     # follow a comma. In "AAPL,5,340" the commas divide columns, and
@@ -140,12 +164,24 @@ def parse_holdings(
                 del sizes[ticker]
     if not sizes:
         return out
+    sizes = {t: s for t, s in sizes.items() if s != 0}
+    if not sizes:
+        return out
     stated = [s for s in sizes.values() if s]
     if len(stated) == len(sizes):
-        total = sum(stated)
-        out.weights = {t: s / total for t, s in sizes.items()}
+        total = sum(abs(s) for s in stated)
+        if percentages and prices is None and total <= 100.5:
+            out.stated = True
+            out.weights = {t: s / 100.0 for t, s in sizes.items()}
+        else:
+            out.weights = {t: s / total for t, s in sizes.items()}
     else:
+        # A short has to say how big it is; an unsized list is long.
         out.weights = {t: 1 / len(sizes) for t in sizes}
+    # A short is not a smaller long. Reading -50 as 50 scored a book as
+    # owning what it was betting against, and leaving it out read a
+    # long/short book as a long one.
+    out.short = [t for t, w in out.weights.items() if w < 0]
     return out
 
 
@@ -153,10 +189,37 @@ def parse_holdings(
 class PortfolioReading:
     result: Result
     holdings: Holdings
-    score: float | None = None                 # weighted mean score
+    score: float | None = None                 # the long side's weighted mean score
+    short_score: float | None = None           # the short side's, if any
+    # share of each side, by weight, that the screen could score
+    scored: float = 0.0
+    short_scored: float = 0.0
     # criterion -> weighted mean normalised score, over holdings with data
     exposures: dict[str, float] = field(default_factory=dict)
+    short_exposures: dict[str, float] = field(default_factory=dict)
     weakest: list[str] = field(default_factory=list)
+    # net beta per unit of gross, where the panel has betas
+    beta: float | None = None
+
+
+def _side(rows, weights: dict[str, float], picks) -> tuple[float | None, float, dict[str, float]]:
+    """(weighted mean score, share of the side scored, standing per criterion)."""
+    held = {t: w for t, w in weights.items() if t in rows}
+    weight = sum(held.values())
+    total = sum(weights.values())
+    mean = sum(rows[t].score * w for t, w in held.items()) / weight if weight > 0 else None
+    exposures: dict[str, float] = {}
+    for pick in picks:
+        acc = covered = 0.0
+        for ticker, w in held.items():
+            part = rows[ticker].parts.get(pick.criterion)
+            if part is None:
+                continue
+            acc += part * w
+            covered += w
+        if covered > 0:
+            exposures[pick.criterion] = acc / covered
+    return mean, (weight / total if total > 0 else 0.0), exposures
 
 
 def read_portfolio(
@@ -165,25 +228,20 @@ def read_portfolio(
     result = score(panel, recipe, only=list(holdings.weights))
     reading = PortfolioReading(result=result, holdings=holdings)
     rows = result.by_ticker()
-    held = {t: w for t, w in holdings.weights.items() if t in rows}
-    weight = sum(held.values())
-    if weight > 0:
-        reading.score = sum(rows[t].score * w for t, w in held.items()) / weight
-    for pick in recipe.picks:
-        total = 0.0
-        covered = 0.0
-        for ticker, w in held.items():
-            part = rows[ticker].parts.get(pick.criterion)
-            if part is None:
-                continue
-            total += part * w
-            covered += w
-        if covered > 0:
-            reading.exposures[pick.criterion] = total / covered
+    reading.score, reading.scored, reading.exposures = _side(rows, holdings.long, recipe.picks)
+    if holdings.shorts:
+        reading.short_score, reading.short_scored, reading.short_exposures = _side(
+            rows, holdings.shorts, recipe.picks
+        )
+    betas = panel.values.get("beta", {})
+    known = {t: w for t, w in holdings.weights.items() if betas.get(t) is not None}
+    gross = sum(abs(w) for w in known.values())
+    if gross > 0 and len(known) == len(holdings.weights):
+        reading.beta = sum(betas[t] * w for t, w in known.items()) / gross
     # Flagged only once there are enough holdings for "a fifth" to mean
     # something: with three positions it would name one of them the
-    # weakest fifth of itself.
-    ranked = sorted(rows.values(), key=lambda r: r.score)
+    # weakest fifth of itself. Among the longs: a weak short is the point.
+    ranked = sorted((rows[t] for t in holdings.long if t in rows), key=lambda r: r.score)
     if len(ranked) >= 5:
         reading.weakest = [r.ticker for r in ranked[: len(ranked) // 5]]
     return reading

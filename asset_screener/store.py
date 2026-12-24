@@ -428,6 +428,19 @@ class Store:
             ).fetchall()
         ]
 
+    def turnover(self, ticker: str, sessions: int = 20) -> float | None:
+        """Average value traded a day over the last `sessions` sessions
+        that have a volume. None where fewer than half of them do."""
+        rows = self._db.execute(
+            "SELECT close, volume FROM prices WHERE ticker = ? "
+            "ORDER BY date DESC LIMIT ?",
+            (ticker, sessions),
+        ).fetchall()
+        traded = [r["close"] * r["volume"] for r in rows if r["volume"]]
+        if len(traded) < max(1, sessions // 2):
+            return None
+        return sum(traded) / len(traded)
+
     def tickers_with_prices(self) -> set[str]:
         return {
             row[0]
@@ -448,6 +461,12 @@ class Store:
                 rows,
             )
         return len(rows)
+
+    def latest_settlement(self) -> str | None:
+        """The last FINRA settlement date on record, for saying how old
+        a short-interest figure is."""
+        row = self._db.execute("SELECT MAX(settlement_date) FROM short_interest").fetchone()
+        return row[0] if row else None
 
     def short_interest(self, ticker: str) -> list[sqlite3.Row]:
         return self._db.execute(

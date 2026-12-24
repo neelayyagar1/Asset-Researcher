@@ -463,10 +463,19 @@ def test_holdings_are_read_against_the_screen(store_path):
     assert "<x>" not in rendered_markup(at)
 
 
-def test_a_short_position_is_named_and_left_out(store_path, holdings_shown):
+def test_a_short_position_is_read_as_a_short(store_path, holdings_shown):
+    """It used to be named and left out, which read a long/short book as
+    a long one. It is kept, on the other side: its weight is negative,
+    it has its own score, and the book's net and gross are given."""
     at = _rank(_portfolio(), "GROW 60\nFLAT -40")
-    assert "Shorts left out" in page_text(at)
-    assert "100.0%" in holdings_shown["html"][-1]
+    text = page_text(at)
+    assert "Shorts left out" not in text
+    assert "1 long and 1 short" in text
+    assert "Short book score" in text and "Net and gross" in text
+    table = holdings_shown["html"][-1]
+    # weights that add to 100 are kept as typed, and the short carries its sign
+    assert "60.0%" in table and "\u221240.0%" in table
+    assert "+20% / 100%" in text
 
 
 def test_a_portfolio_needs_no_screen_opened_first(store_path, holdings_shown):
@@ -503,13 +512,15 @@ def test_a_sample_fills_the_box(store_path):
     at = at.run()
     assert not at.exception
     assert at.session_state["holdings"].strip()
-    assert "Portfolio score" in page_text(at)
+    assert "book score" in page_text(at) or "Portfolio score" in page_text(at)
 
 
 def test_share_counts_are_sized_by_price(store_path, holdings_shown):
-    """Ten shares each of a $60 stock and a $15 one is 80/20, not 50/50."""
+    """Ten shares each of a $60 stock and a $15 one is 80/20, not 50/50.
+    As weights, 10 and 10 are ten percent each: kept as typed, because
+    the names pasted are seldom the whole book."""
     at = _rank(_portfolio(), "GROW 10\nFLAT 10")
-    assert "50.0%" in holdings_shown["html"][-1]
+    assert holdings_shown["html"][-1].count("10.0%") == 2
     at = _rank(at, "GROW 10\nFLAT 10", "Share counts")
     assert not at.exception
     table = holdings_shown["html"][-1]
@@ -545,8 +556,11 @@ def test_the_portfolio_says_where_it_is_strong_and_where_the_money_sits(store_pa
     text = page_text(at)
     assert "Where is it strong and weak?" in text
     assert "Where does the money sit?" in text
-    assert "Technology is 60% of the portfolio" in text
-    assert "Nothing held in Financials." in text
+    assert "Technology is 60% of the long book" in text
+    assert "of the market by value" in text, "set against market value, not a count of companies"
+    assert "Nothing held long in Financials." in text
+    assert "What stands against the holdings?" in text
+    assert "What does the screen rank highly that you do not hold?" in text
     assert "Scores above" in text and "Strongest holding" in text
 
 
@@ -790,7 +804,10 @@ def test_drafting_without_a_key_says_so_and_leaves_the_form_working(store_path, 
         next(b for b in at.button if b.label == "Draft a formula").click()
         at = at.run()
         assert not at.exception
-        assert "needs ANTHROPIC_API_KEY" in page_text(at)
+        said = page_text(at)
+        assert "is not switched on here" in said
+        # a visitor is not shown the name of a setting they cannot change
+        assert "ANTHROPIC_API_KEY" not in said
     finally:
         get_settings.cache_clear()
 
@@ -876,6 +893,33 @@ def test_each_view_has_its_own_address_so_the_browsers_back_stays_in_the_app(sto
     at = at.run()
     assert at.session_state["view"] == "Criteria"
     assert at.query_params == {"view": ["Criteria"]}
+
+
+def test_an_example_screen_has_an_address_that_opens_it(store_path):
+    """Every screen was `?view=Screen`, so there was nothing to send a
+    colleague. An example names itself in the address, and the address
+    opens it for someone arriving cold."""
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params = {"view": ["Screen"], "screen": ["magic-formula"]}
+    at = at.run()
+    assert not at.exception
+    assert at.session_state["view"] == "Screen"
+    assert at.session_state["recipe_name"] == "Magic formula"
+    assert at.session_state["address"] == {"view": "Screen", "screen": "magic-formula"}
+    # Back to an example opened earlier puts that example back.
+    at.session_state["address_listener"] = {"search": "?view=Screen&screen=deep-value", "at": 1}
+    at = at.run()
+    assert at.session_state["recipe_name"] == "Deep value"
+    # ...and Back to the one already open does not load it again over the reader's edits.
+    token = at.session_state["ws_token"]
+    at.session_state["address_listener"] = {"search": "?view=Screen&screen=deep-value", "at": 2}
+    at = at.run()
+    assert at.session_state["ws_token"] == token
+    # A name that is no example is not followed.
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params = {"view": ["Screen"], "screen": ["../../etc"]}
+    at = at.run()
+    assert not at.exception and at.session_state["view"] == "Screens"
 
 
 def test_an_address_that_cannot_be_shown_falls_back_to_the_first_page(store_path):

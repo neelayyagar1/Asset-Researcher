@@ -93,7 +93,7 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .crit { padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .crit:first-child { border-top: 0; padding-top: 0; }
 .crit .row1 { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: var(--s3); align-items: center; }
-.crit .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crit .name { font-weight: 500; line-height: 1.3; text-wrap: balance; }
 .crit input[type=number] { width: 56px; height: 28px; text-align: right; font-weight: 600; }
 .crit input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 16px;
   background: none; margin: var(--s1) 0 2px; cursor: ew-resize; border: 0; padding: 0; }
@@ -113,9 +113,10 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .crit .dir:hover { border-color: var(--line2); }
 .crit .dir.ask { border-color: var(--accent); color: var(--accent); }
 .crit .share { margin-left: auto; white-space: nowrap; }
-.crit .rm { width: 22px; height: 22px; border-radius: var(--r); color: var(--ink2); opacity: 0;
-  transition: opacity var(--fast); }
-.crit:hover .rm, .crit .rm:focus-visible { opacity: 1; }
+.crit .rm { width: 22px; height: 22px; border-radius: var(--r); color: var(--line2);
+  transition: color var(--fast); }
+.crit:hover .rm, .crit .rm:focus-visible { color: var(--ink2); }
+.crit input:disabled { opacity: .4; cursor: default; }
 .crit .rm:hover { color: var(--bad); }
 .crit.hl .name { color: var(--accent); }
 .crit.off .name { color: var(--ink2); }
@@ -126,6 +127,13 @@ details.more[open] summary { margin-bottom: var(--s2); }
   overflow: auto; background: var(--bg); border-radius: var(--r); box-shadow: var(--shadow);
   padding: var(--s1); display: none; }
 .menu.open { display: block; animation: pop var(--mid) var(--ease); }
+.menu.up { top: auto; bottom: calc(100% + 4px); }
+.menu .hint { padding: var(--s2); }
+.menu button small { display: block; color: var(--ink2); font-size: var(--t1); }
+.menu button[aria-checked] { padding-left: 28px; position: relative; }
+.menu button[aria-checked="true"]::before { content: ""; position: absolute; left: 10px; top: 9px; width: 9px; height: 5px;
+  border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.menu button:disabled { color: var(--ink2); cursor: default; }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
 .menu .fam { padding: var(--s2) var(--s2) var(--s1); }
 .menu button { display: block; width: 100%; text-align: left; padding: 6px var(--s2); border-radius: 4px; }
@@ -139,7 +147,8 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .flt button { color: var(--ink2); width: 20px; height: 20px; border-radius: 4px; }
 .flt button:hover { color: var(--bad); }
 .frow { display: flex; gap: 6px; align-items: center; }
-.frow select { flex: 1; } .frow input { width: 72px; text-align: right; }
+.frow select { flex: 1; } .frow input { width: 64px; text-align: right; }
+.frow .btn { flex: none; }
 #f-crit { width: 100%; }
 
 /* ---------------------------------------------------------------- main */
@@ -163,10 +172,13 @@ details.more[open] summary { margin-bottom: var(--s2); }
 .sum { grid-column: 1; font-size: var(--t3); color: var(--ink2); line-height: 1.5; max-width: 76ch;
   text-wrap: pretty; }
 .sum b { color: var(--ink); font-weight: 500; }
-.acts { grid-row: 1 / 4; grid-column: 2; display: flex; gap: var(--s2); }
+.acts { grid-row: 1 / 4; grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); max-width: 420px; }
+#short-n:not(:empty) { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px;
+  background: var(--ink); color: var(--bg); font-size: var(--t1); line-height: 18px; text-align: center; }
+/* The one finding under the summary. It wraps: cut short, it used to
+   end on the top quarter's own return and lose the list's. */
 .tease { grid-column: 1; justify-self: start; text-align: left; color: var(--accent);
-  padding: 2px 0; border-radius: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; }
+  padding: 2px 0; border-radius: 4px; max-width: 76ch; line-height: 1.45; text-wrap: pretty; }
 .tease::after { content: "\2192"; display: inline-block; margin-left: 6px;
   transition: transform var(--mid) var(--ease); }
 .tease:hover::after { transform: translateX(3px); }
@@ -175,22 +187,43 @@ details.more[open] summary { margin-bottom: var(--s2); }
   border-bottom: 1px solid var(--line); }
 .tabs button { height: 36px; color: var(--ink2); border-bottom: 2px solid transparent; margin-bottom: -1px;
   transition: color var(--fast); }
+.tabs button { white-space: nowrap; }
 .tabs button span { font-size: var(--t1); margin-left: 2px; }
 .tabs button:hover { color: var(--ink); }
 .tabs button:disabled { opacity: .4; cursor: default; }
 .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 500; border-color: var(--ink); }
-.key { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--ink2);
-  font-size: var(--t1); }
+.tools { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s4); min-width: 0; }
+.tools #find { width: 190px; height: 28px; }
+.tabs .tools .btn.small[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.tools .cols { position: relative; }
+.tools .cols .menu { left: auto; right: 0; width: 280px; max-height: 420px; }
+.tabs .tools button { height: auto; border-bottom: 0; margin: 0; color: var(--ink); }
+.tabs .tools .btn.small { height: 28px; border: 1px solid var(--line); }
+.key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2);
+  font-size: var(--t1); white-space: nowrap; }
+.key.short i { transform: scaleX(-1); }
 .key i { width: 72px; height: 8px; border-radius: 2px;
   background: linear-gradient(to right, rgba(194, 55, 29, .4), transparent 50%, rgba(15, 122, 77, .4)); }
 
 .scroll { flex: 1; overflow: auto; }
+/* The company panel lies OVER the right of the table. It used to push
+   the table aside, and in a window of ordinary width that left the rank
+   and the name and nothing else. Only a window wide enough for both
+   gives the table its own room. */
 .head, .tabs, .scroll { transition: margin-right var(--close) var(--ease); }
-.main.open .head, .main.open .tabs, .main.open .scroll { margin-right: 400px; transition-duration: var(--open); }
-.main.open .acts, .main.open .key { display: none; }
+@media (min-width: 1500px) {
+  .main.open .head, .main.open .tabs, .main.open .scroll { margin-right: 400px; transition-duration: var(--open); }
+}
+.main.open .scroll { padding-right: 0; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; }
 th { position: sticky; top: 0; z-index: 2; background: var(--bg); text-align: left; vertical-align: bottom;
   padding: var(--s3) var(--s3) var(--s2); border-bottom: 1px solid var(--line); font-weight: 400; }
+th[data-sort] { cursor: pointer; user-select: none; }
+th[data-sort]:hover .h { color: var(--ink); }
+th.on .h { color: var(--ink); font-weight: 600; }
+th .srt { display: inline-block; width: 0; height: 0; margin-left: 4px; vertical-align: 2px; overflow: hidden;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; }
+th .srt.up { border-bottom: 5px solid var(--accent); } th .srt.dn { border-top: 5px solid var(--accent); }
 th .h { display: block; font-size: var(--t1); color: var(--ink2); line-height: 1.3; max-width: 13ch; }
 th.num .h { margin-left: auto; text-align: right; }
 th .w { display: block; font-size: var(--t1); font-weight: 600; margin-top: 2px; }
@@ -198,21 +231,41 @@ th.num, td.num { text-align: right; }
 td { height: 36px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); white-space: nowrap; }
 #rank tbody tr { cursor: pointer; }
 #rank tbody tr:hover td { background: var(--surface); }
-td.rk { width: 44px; color: var(--ink2); text-align: right; padding-right: var(--s1); }
-td.dl { width: 40px; font-size: var(--t1); padding: 0; }
+/* Rank, change, star and company stay put while the criteria scroll
+   under them: a row of figures with no name beside it is not a row. Each
+   has a fixed width so the next knows where to stand. */
+#rank .rk, #rank .dl, #rank .st, #rank .nm { position: sticky; z-index: 1; background: var(--bg); }
+#rank th.rk, #rank th.dl, #rank th.st, #rank th.nm { z-index: 3; }
+#rank .rk { left: 0; width: 44px; min-width: 44px; max-width: 44px; }
+#rank .dl { left: 44px; width: 38px; min-width: 38px; max-width: 38px; }
+#rank .st { left: 82px; width: 28px; min-width: 28px; max-width: 28px; padding: 0; }
+#rank .nm { left: 110px; width: 250px; min-width: 250px; max-width: 250px; }
+#rank.slid .nm { box-shadow: 1px 0 0 var(--line), 6px 0 8px -6px rgba(0, 0, 0, .12); }
+#rank tbody tr:hover .rk, #rank tbody tr:hover .dl, #rank tbody tr:hover .st, #rank tbody tr:hover .nm { background: var(--surface); }
+td.rk { color: var(--ink2); text-align: right; padding-right: var(--s1); }
+td.dl { font-size: var(--t1); padding: 0; }
 td.dl.up { color: var(--good); } td.dl.dn { color: var(--bad); }
-/* The company, its sector and its score take the room their words need;
-   whatever is left over goes to the criteria. */
-td.nm { width: 1%; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
-td.nm b { display: inline-block; min-width: 46px; margin-right: var(--s2); font-weight: 600; }
+td.nm { overflow: hidden; text-overflow: ellipsis; }
+td.nm b { display: inline-block; min-width: 52px; margin-right: var(--s2); font-weight: 600; }
 td.nm span, td.sec { color: var(--ink2); }
 td.sec { width: 1%; font-size: var(--t1); }
 td.sc { width: 1%; }
+td.cv { width: 1%; font-size: var(--t1); color: var(--ink2); }
+td.ch { width: 100px; padding: 0 var(--s2); }
+td.none { color: var(--ink2); height: 56px; }
+.star { width: 28px; height: 28px; display: grid; place-items: center; }
+.star::before { content: "\2606"; color: var(--line2); font-size: var(--t3); line-height: 1; }
+tr:hover .star::before { color: var(--ink2); }
+.star.on::before { content: "\2605"; color: var(--accent); }
+.spark { display: block; }
+.spark polyline { fill: none; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; stroke: var(--ink2); }
+.spark.up polyline { stroke: var(--good); } .spark.dn polyline { stroke: var(--bad); }
+th.c.x .w { font-weight: 400; color: var(--ink2); }
 td.sc b { font-weight: 600; }
 td.sc i { display: inline-block; vertical-align: middle; width: 44px; height: 3px; margin-left: var(--s2);
   background: var(--line); border-radius: 2px; overflow: hidden; }
 td.sc i u { display: block; height: 100%; background: var(--ink); transition: width 500ms cubic-bezier(.25, 1, .5, 1); }
-td.c { position: relative; min-width: 76px; width: 128px; }
+td.c { position: relative; min-width: 84px; width: 128px; }
 /* Takes whatever the criteria leave, so one criterion is a column and
    not a band. */
 th.fill, td.fill { width: auto; padding: 0; }
@@ -224,6 +277,9 @@ tr.sel td { background: var(--wash) !important; }
 tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 th.hlc { box-shadow: inset 0 2px 0 var(--accent); }
 #out td { white-space: normal; }
+#out td.nm, #out td.sec { white-space: nowrap; width: 1%; }
+#out tbody tr[data-t] { cursor: pointer; }
+#out tbody tr[data-t]:hover td { background: var(--surface); }
 #out th .h { max-width: none; }
 .blank { padding: var(--s6); max-width: 56ch; }
 .blank h3 { font: 600 var(--t4)/1.2 var(--display); letter-spacing: -.01em; margin-bottom: var(--s2); }
@@ -257,6 +313,22 @@ th.hlc { box-shadow: inset 0 2px 0 var(--accent); }
 .drv .b span:last-child { min-width: 72px; text-align: right; }
 .panel .note { margin-top: var(--s3); color: var(--ink2); font-size: var(--t1); line-height: 1.5; }
 .panel .go { margin-top: var(--s5); width: 100%; }
+.panel { box-shadow: -8px 0 16px -8px rgba(0, 0, 0, .1); }
+.keep { display: flex; gap: var(--s2); margin-top: var(--s4); }
+.keep input { flex: 1; height: 28px; }
+.keep .btn.on { background: var(--wash); border-color: var(--accent); color: var(--accent); }
+.dos div { padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.dos dt { font-size: var(--t1); color: var(--ink2); }
+.dos dd { line-height: 1.45; text-wrap: pretty; }
+.acts2 { display: flex; gap: var(--s2); margin: var(--s4) 0 var(--s2); }
+.kept { position: relative; padding: var(--s3) var(--s6) var(--s3) 0; border-top: 1px solid var(--line); }
+.kept .who { display: flex; gap: var(--s2); align-items: baseline; text-align: left; max-width: 100%; }
+.kept .who b { font-weight: 600; } .kept .who span { color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kept .who:hover b { color: var(--accent); }
+.kept p { margin-top: 2px; line-height: 1.4; }
+.kept small { color: var(--ink2); font-size: var(--t1); }
+.kept .rm2 { position: absolute; top: var(--s3); right: 0; width: 22px; height: 22px; color: var(--ink2); border-radius: 4px; }
+.kept .rm2:hover { color: var(--bad); }
 
 .toast { position: fixed; left: 50%; bottom: var(--s5); transform: translate(-50%, 12px); opacity: 0;
   background: var(--ink); color: var(--bg); padding: var(--s2) var(--s4); border-radius: var(--r);
@@ -318,7 +390,7 @@ kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding:
   transition: background var(--fast); }
 .co:hover { background: var(--surface); }
 .co.sel { background: var(--wash); box-shadow: inset 2px 0 0 var(--accent); }
-.co.c3 { grid-template-columns: minmax(0, 12fr) minmax(0, 9fr) minmax(88px, auto); }
+.co.c3 { grid-template-columns: minmax(0, 12fr) minmax(0, 9fr) 104px; }
 .co.c3.tight { grid-template-columns: 96px minmax(0, 1fr) 40px; gap: var(--s3); min-height: 32px; }
 .co.c3.tight .id > span { display: none; }
 .co.c3.wide3 { grid-template-columns: minmax(0, 8fr) 92px minmax(0, 13fr); }
@@ -385,6 +457,20 @@ kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding:
 .facts dt { color: var(--ink2); } .facts dt small { display: block; font-size: var(--t1); }
 .facts dd { font-weight: 600; white-space: nowrap; }
 .facts dd.up { color: var(--good); } .facts dd.dn { color: var(--bad); }
+/* A figure chance alone could have given is not coloured as a finding. */
+.facts dd.flat, .rowx .fg.flat { color: var(--ink); }
+.facts dd { text-align: right; } .facts dd small { display: block; font-weight: 400; color: var(--ink2); font-size: var(--t1); }
+.facts dt { max-width: 46ch; }
+.rows.ic .rowx { grid-template-columns: minmax(0, 1fr) 84px 124px; min-height: 38px; }
+.rows.ic .rowx.head { min-height: 24px; border-top: 0; font-size: var(--t1); color: var(--ink2); }
+.rows.ic .rowx.head .fg { font-weight: 400; }
+.rows.ic .nm small, .rowx .nm small { display: block; color: var(--ink2); font-size: var(--t1); }
+.rows.ic .fg small { display: block; margin-left: 0; }
+.rowx .fg.up { color: var(--good); } .rowx .fg.dn { color: var(--bad); }
+.bar1.mid u.neg { background: var(--bad); }
+.mv p.more { border-top: 1px solid var(--line); font-size: var(--t1); }
+.side .warn { font-style: normal; color: var(--bad); }
+.quote i { display: block; font-style: normal; font-weight: 500; margin-bottom: 2px; }
 .plot { position: relative; min-width: 0; }
 .plot svg { display: block; width: 100%; overflow: visible; }
 .plot .grid { stroke: var(--line); } .plot .frame { fill: none; stroke: var(--line2); }
@@ -466,6 +552,13 @@ kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding:
   .split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
   .split.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* A narrow table gives its room to the figures: the sector is one click
+   away in the panel, and the colour key says what a reader has learned
+   by the second row. */
+@container (max-width: 860px) {
+  #rank .sec { display: none; }
+  #rank .nm { width: 200px; min-width: 200px; max-width: 200px; }
+}
 @container (max-width: 720px) {
   .an { padding: var(--s4) var(--s5) var(--s6); }
   .an-lead { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -483,7 +576,14 @@ kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding:
 
 @media (max-width: 1100px) {
   .app { grid-template-columns: 288px minmax(0, 1fr); }
-  .head { padding-left: var(--s5); padding-right: var(--s5); }
+  .panel { width: 312px; padding: var(--s4); }
+  .seg button { padding: 0 var(--s2); }
+  .head { padding-left: var(--s5); padding-right: var(--s5); grid-template-columns: minmax(0, 1fr); }
+  .acts { grid-row: auto; grid-column: 1; justify-content: flex-start; max-width: none; margin-top: var(--s2); }
+  .tools #find { width: 150px; }
+  .tabs { flex-wrap: wrap; row-gap: 0; }
+  .key { display: none; }
+  #rank .nm { width: 210px; min-width: 210px; max-width: 210px; }
   .tabs { padding: 0 var(--s5); }
   .title input { font-size: var(--t4); height: 36px; }
 }

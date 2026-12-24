@@ -17,11 +17,20 @@
       <div class="field"><span class="label" id="within-l">Compare each company with</span>
         <div class="seg wide" id="within" role="group" aria-labelledby="within-l"><i></i><button data-v="0">Everyone</button><button data-v="1">Its own sector</button></div></div>
       <div class="field"><span class="label">Sectors</span>
-        <details id="sectors"><summary><span id="sec-sum"></span></summary><div class="chips" id="sec-chips"></div></details></div>
+        <details id="sectors"><summary><span id="sec-sum"></span></summary><div class="chips" id="sec-chips"></div>
+          <p class="hint">Pick one to see only that sector, then add others to it.</p></details></div>
+      <div class="field"><span class="label">Filters</span>
+        <div id="filters"></div>
+        <div class="frow"><select id="f-crit" aria-label="Filter on"></select></div>
+        <div class="frow"><select id="f-op" aria-label="Condition"><option value=">=">at least</option><option value="<=">at most</option><option value=">">more than</option><option value="<">less than</option><option value="between">between</option></select>
+          <input id="f-a" type="number" step="any" aria-label="Value"><input id="f-b" type="number" step="any" aria-label="Upper value" hidden><span class="label" id="f-unit"></span>
+          <button class="btn small" id="f-add">Add</button></div>
+        <p class="hint">A filter removes companies from the list. It does not change anyone's score.</p></div>
     </section>
     <section class="group">
       <header><h2>Criteria</h2><span class="label" id="w-total"></span></header>
       <div id="crits"></div>
+      <p class="hint" id="w-note"></p>
       <div class="add"><input id="add" type="text" placeholder="Add a criterion…" autocomplete="off" spellcheck="false" aria-label="Add a criterion" role="combobox" aria-expanded="false" aria-controls="add-menu"><div class="menu" id="add-menu" role="listbox"></div></div>
     </section>
     <section class="group last">
@@ -35,13 +44,12 @@
           <p class="hint" id="method-hint"></p></div>
         <div class="field"><label class="label" for="cover">Least share of the screen a company needs data for</label>
           <div class="unit"><input id="cover" type="number" min="10" max="100" step="1" inputmode="numeric"><span>%</span></div></div>
-        <div class="field"><span class="label">Filters</span>
-          <div id="filters"></div>
-          <div class="frow"><select id="f-crit" aria-label="Filter on"></select></div>
-          <div class="frow"><select id="f-op" aria-label="Condition"><option value=">=">at least</option><option value="<=">at most</option><option value=">">more than</option><option value="<">less than</option><option value="between">between</option></select>
-            <input id="f-a" type="number" step="any" aria-label="Value"><input id="f-b" type="number" step="any" aria-label="Upper value" hidden><span class="label" id="f-unit"></span></div>
-          <button class="btn small" id="f-add">Add filter</button>
-          <p class="hint">A filter removes companies from the list. It does not change anyone's score.</p></div>
+        <div class="field"><span class="label" id="missing-l">Where a company has no figure</span>
+          <div class="seg wide" id="missing" role="group" aria-labelledby="missing-l"><i></i><button data-v="skip">Leave it out</button><button data-v="middle">Middle</button><button data-v="worst">Worst</button></div>
+          <p class="hint" id="missing-hint"></p></div>
+        <div class="field"><span class="label" id="side-l">This screen finds companies to</span>
+          <div class="seg wide" id="side" role="group" aria-labelledby="side-l"><i></i><button data-v="long">Buy</button><button data-v="short">Bet against</button></div>
+          <p class="hint" id="side-hint"></p></div>
       </details>
     </section>
   </aside>
@@ -50,10 +58,13 @@
       <div class="title"><input id="name" type="text" maxlength="120" spellcheck="false" aria-label="Screen name"><button id="screens" class="caret" aria-haspopup="true" aria-expanded="false" aria-label="Open another screen"></button><div class="menu" id="screen-menu"></div></div>
       <p class="sum" id="sum"></p>
       <button class="tease" id="tease" hidden></button>
-      <div class="acts"><button class="btn" id="reset" disabled>Reset</button><button class="btn" id="csv">Export CSV</button><button class="btn pri" id="save">Save</button></div>
+      <div class="acts"><button class="btn" id="reset" disabled>Reset</button><button class="btn" id="short-open">Shortlist <span id="short-n"></span></button><button class="btn" id="copy" title="Copy the tickers in the list, in the order shown">Copy tickers</button><button class="btn" id="csv">Export CSV</button><button class="btn pri" id="save">Save</button></div>
     </div>
     <div class="tabs" role="tablist"><button role="tab" id="tab-rank" aria-selected="true">Ranked <span></span></button><button role="tab" id="tab-an" aria-selected="false">Analysis</button><button role="tab" id="tab-out" aria-selected="false">Not ranked <span></span></button>
-      <span class="key" id="key">Worse <i></i> Better than the group</span></div>
+      <span class="tools" id="tools"><input id="find" type="text" placeholder="Find a ticker or name" autocomplete="off" spellcheck="false" aria-label="Find a company in the list">
+        <button class="btn small" id="only" aria-pressed="false" title="Show only the companies on your shortlist">Shortlist only</button>
+        <span class="cols"><button class="btn small" id="cols" aria-haspopup="true" aria-expanded="false">Columns</button><div class="menu" id="cols-menu"></div></span>
+        <span class="key" id="key"><span id="key-lo">Worse</span> <i></i> <span id="key-hi">Better than the group</span></span></span></div>
     <div class="scroll" id="scroll" tabindex="0" aria-label="Ranking">
       <table id="rank"><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table>
       <table id="out" hidden><thead><tr><th><span class="h">Company</span></th><th><span class="h">Sector</span></th><th><span class="h">Why it is not ranked</span></th></tr></thead><tbody id="obody"></tbody></table>

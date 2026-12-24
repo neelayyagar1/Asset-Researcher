@@ -30,6 +30,7 @@ from asset_researcher.quant.valuation import (
 )
 from asset_screener.concepts import load_concepts
 from asset_screener.formula import FormulaError, Scope
+from asset_screener.sectors import FINANCIAL_MODELS
 from asset_screener.fundamentals import Fundamentals, _basis_changes, resolve
 from asset_screener.library import SCALARS, Criterion, Library
 from asset_screener.store import CompanyRow, FilingRow, Store
@@ -299,12 +300,43 @@ def _event_counts(
         if f.form in ("NT 10-K", "NT 10-Q") and f.filed >= three_years
     ))
     return {
+        "next_report_days": _next_report(filings, today),
         "late_filings_3y": late if covers_three else None,
         "restatement_notices_3y": count_item("4.02", three_years) if covers_three else None,
         "auditor_changes_3y": count_item("4.01", three_years) if covers_three else None,
         "impairment_notices_3y": count_item("2.06", three_years) if covers_three else None,
         "officer_changes_1y": count_item("5.02", one_year) if covers_one else None,
     }
+
+
+# An 8-K under this item is a results announcement.
+_RESULTS_ITEM = "2.02"
+
+
+def _next_report(filings: list[FilingRow], today: date) -> float | None:
+    """Days until the next results announcement, estimated.
+
+    Companies report on nearly the same day each year, so the estimate is
+    the first of last year's announcements, moved on 52 weeks, that has
+    not happened yet. It is an estimate from the filing index, not a
+    confirmed date, and None where the index shows no announcement in
+    the window - a company that has stopped reporting, or one whose
+    thousand indexed filings do not reach back a year.
+    """
+    earliest = (today - timedelta(days=420)).isoformat()
+    announced = sorted({
+        f.filed for f in filings
+        if f.form == "8-K" and f.filed >= earliest
+        and _RESULTS_ITEM in {i.strip() for i in f.items.split(",")}
+    })
+    for filed in announced:
+        expected = date.fromisoformat(filed) + timedelta(weeks=52)
+        if expected > today:
+            days = (expected - today).days
+            # Past a quarter and a bit there was an announcement in
+            # between that the index does not show.
+            return float(days) if days <= 110 else None
+    return None
 
 
 def _implied_growth(scope: Scope, statement_model: str) -> float | None:
@@ -314,7 +346,7 @@ def _implied_growth(scope: Scope, statement_model: str) -> float | None:
     product builds it: the mean of the last three fiscal years' free
     cash flow, unlevered by adding back after-tax interest.
     """
-    if statement_model in NO_ENTERPRISE_DCF:
+    if statement_model in NO_ENTERPRISE_DCF or statement_model in FINANCIAL_MODELS:
         return None
     try:
         history = [scope.value("fcf", "fy", back) for back in range(3)]

@@ -6,6 +6,8 @@ somebody were trying to break them.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from asset_screener import gate
@@ -191,10 +193,31 @@ def test_a_share_class_after_a_space_is_one_ticker():
     assert out.unknown == []
 
 
-def test_a_short_is_named_and_left_out_not_read_as_a_long():
+def test_a_short_is_a_short_not_a_smaller_long_and_not_left_out():
+    """Read as 50 it scored a book as owning what it was betting
+    against; left out, a long/short book read as a long one."""
     out = parse_holdings("AAPL -50\nMSFT 100", UNIVERSE)
-    assert out.weights == {"MSFT": 1.0}
+    assert out.weights == {"AAPL": -1 / 3, "MSFT": 2 / 3}
     assert out.short == ["AAPL"]
+    assert out.long == {"MSFT": 2 / 3} and out.shorts == {"AAPL": 1 / 3}
+    assert math.isclose(out.gross, 1.0) and math.isclose(out.net, 1 / 3)
+
+
+def test_weights_that_add_to_a_hundred_or_less_are_kept_as_typed():
+    """An 8% position is 8%, not 22.9% of the six names pasted."""
+    out = parse_holdings("AAPL 8\nMSFT 6\nJPM -4", UNIVERSE, percentages=True)
+    assert out.stated
+    assert out.weights == {"AAPL": 0.08, "MSFT": 0.06, "JPM": -0.04}
+    assert math.isclose(out.gross, 0.18) and math.isclose(out.net, 0.10)
+    # dollar values, or numbers past 100, are positions relative to each other
+    assert not parse_holdings("AAPL 800\nMSFT 600", UNIVERSE, percentages=True).stated
+    assert not parse_holdings("AAPL 8\nMSFT 6", UNIVERSE).stated
+
+
+def test_a_long_and_a_short_of_one_name_net_off():
+    out = parse_holdings("AAPL 10\nAAPL -4\nMSFT 6", UNIVERSE)
+    assert out.weights == {"AAPL": 0.5, "MSFT": 0.5}
+    assert parse_holdings("AAPL 5\nAAPL -5\nMSFT 6", UNIVERSE).weights == {"MSFT": 1.0}
 
 
 def test_a_position_of_zero_is_not_a_holding():

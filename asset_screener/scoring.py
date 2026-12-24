@@ -64,6 +64,16 @@ METHODS = ("percentile", "zscore")
 #              A company is as good as its worst mark; weights only say
 #              which criteria count.
 COMBINES = ("average", "geometric", "weakest")
+# Which way the screen is meant to be traded. A short screen ranks the
+# names to bet AGAINST first, and everything that judges the screen - the
+# year-ago test, the colours - has to know that doing badly is the point.
+SIDES = ("long", "short")
+# What to do where a company has no figure for a criterion that applies
+# to it. "skip" spreads the weight over the criteria it does have, which
+# in effect gives it its own average there. "middle" reads it as an
+# average company on that criterion; "worst" as the worst. A loss-maker
+# has no P/E, and "skip" lets it past a value screen untouched.
+MISSING = ("skip", "middle", "worst")
 OPERATORS = (">=", "<=", ">", "<", "between")
 
 # Beyond this many standard deviations a value says "outlier" and no
@@ -82,6 +92,15 @@ def _percent(share: float) -> str:
     """A whole percentage, halves rounded up. Spelled out because the
     browser's copy of this must print the same figure."""
     return f"{math.floor(share * 100 + 0.5)}%"
+
+
+def _stand_in(recipe: "Recipe") -> float | None:
+    """The standing a missing figure is given, or None to leave it out."""
+    if recipe.missing == "skip":
+        return None
+    if recipe.method == "percentile":
+        return 50.0 if recipe.missing == "middle" else 0.0
+    return 0.0 if recipe.missing == "middle" else -_Z_LIMIT
 
 
 class RecipeError(ValueError):
@@ -129,6 +148,11 @@ class Recipe:
     min_coverage: float = DEFAULT_MIN_COVERAGE
     description: str = ""
     combine: str = "average"
+    side: str = "long"
+    missing: str = "skip"
+    # Criteria shown beside the ranking without counting in it: a price
+    # change, a market value, whatever the reader wants to read across.
+    columns: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -137,6 +161,9 @@ class Recipe:
             "description": self.description,
             "method": self.method,
             "combine": self.combine,
+            "side": self.side,
+            "missing": self.missing,
+            "columns": list(self.columns),
             "within_sector": self.within_sector,
             "min_coverage": self.min_coverage,
             "sectors": list(self.sectors),
@@ -174,7 +201,13 @@ class Recipe:
             raise RecipeError(
                 "A geometric mean needs percentile scores; z-scores go below zero."
             )
-        for key in ("picks", "filters", "sectors"):
+        side = raw.get("side", "long")
+        if side not in SIDES:
+            raise RecipeError(f"Unknown side {side!r}.")
+        missing = raw.get("missing", "skip")
+        if missing not in MISSING:
+            raise RecipeError(f"Unknown treatment of missing figures {missing!r}.")
+        for key in ("picks", "filters", "sectors", "columns"):
             held = raw.get(key) or []
             if not isinstance(held, list) or len(held) > MAX_RECIPE_ITEMS:
                 raise RecipeError(
@@ -228,6 +261,9 @@ class Recipe:
             filters=filters,
             sectors=[str(s) for s in raw.get("sectors") or []],
             within_sector=bool(raw.get("within_sector", False)),
+            side=side,
+            missing=missing,
+            columns=list(dict.fromkeys(str(c)[:80] for c in raw.get("columns") or [])),
             method=method,
             combine=combine,
             min_coverage=min(max(coverage, 0.0), 1.0),
@@ -419,6 +455,7 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
         )
 
     result = Result(recipe=recipe, compared=len(panel.companies))
+    fill = _stand_in(recipe)
     recipe_weight = sum(pick.weight for pick in active)
     wanted_sectors = set(recipe.sectors)
     listed = set(only) if only is not None else None
@@ -446,6 +483,7 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
             continue
         applicable = 0.0
         covered = 0.0
+        filled = 0.0
         total = 0.0
         flat_total = 0.0
         flat_count = 0
@@ -463,6 +501,13 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
             part = normalised[cid].get(ticker)
             parts[cid] = part
             if part is None:
+                # Counted at the stand-in, never as data: the coverage
+                # floor still reads only what was filed.
+                if fill is not None:
+                    filled += pick.weight
+                    total += pick.weight * fill
+                    log_total += pick.weight * math.log(max(fill, 0.5))
+                    lowest = fill if lowest is None else min(lowest, fill)
                 continue
             covered += pick.weight
             total += pick.weight * part
@@ -492,11 +537,11 @@ def score(panel: Panel, recipe: Recipe, only: list[str] | None = None) -> Result
                 )
             continue
         if recipe.combine == "geometric":
-            combined = math.exp(log_total / covered)
+            combined = math.exp(log_total / (covered + filled))
         elif recipe.combine == "weakest":
             combined = lowest if lowest is not None else 0.0
         else:
-            combined = total / covered
+            combined = total / (covered + filled)
         scored.append(Scored(
             ticker=ticker, score=combined, rank=0, coverage=coverage,
             parts=parts, values=values,

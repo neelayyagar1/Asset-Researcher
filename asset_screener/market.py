@@ -164,7 +164,10 @@ def price_scalars(
 ) -> dict[str, dict[str, float | None]]:
     have = store.tickers_with_prices()
     history = {t: store.prices(t) for t in tickers if t in have}
-    return analyse_prices(history) if history else {}
+    out = analyse_prices(history) if history else {}
+    for ticker, held in out.items():
+        held["dollar_volume_20d"] = store.turnover(ticker)
+    return out
 
 
 def short_scalars(

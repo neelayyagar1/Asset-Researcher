@@ -36,3 +36,27 @@ def all_sectors() -> list[str]:
     names.update(table.get("overrides", {}).values())
     names.add(table["default"])
     return sorted(names)
+
+
+# The models a `not_for: [financial]` exclusion covers.
+FINANCIAL_MODELS = frozenset({"financial", "bank", "insurer"})
+
+
+def statement_model_for(sic: str, ticker: str, base: str) -> str:
+    """Narrow the researcher's "financial" to bank, insurer or ordinary.
+
+    `base` is the researcher's own classification and is returned
+    untouched for anything it does not call financial.
+    """
+    if base != "financial":
+        return base
+    table = _table().get("financial_models", {})
+    override = table.get("tickers", {}).get(ticker.upper())
+    if override:
+        return override
+    if sic and sic.isdigit():
+        code = int(sic)
+        for model, name in (("bank", "bank"), ("insurer", "insurer"), ("ordinary", "standard")):
+            if any(low <= code <= high for low, high in table.get(model, ())):
+                return name
+    return "financial"

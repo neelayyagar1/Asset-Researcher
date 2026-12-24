@@ -17,6 +17,7 @@ import yaml
 
 from asset_screener.concepts import load_concepts
 from asset_screener.formula import FormulaError, names_in, parse
+from asset_screener.sectors import FINANCIAL_MODELS
 
 _CONFIG = Path(__file__).parent / "config" / "criteria.yaml"
 
@@ -43,6 +44,8 @@ SCALARS: dict[str, str] = {
     "beta_universe": "Price history",
     "pct_from_high": "Price history",
     "max_drawdown_1y": "Price history",
+    "dollar_volume_20d": "Price history",
+    "next_report_days": "SEC filing index",
     "short_shares": "FINRA short interest",
     "days_to_cover": "FINRA short interest",
     "short_shares_change": "FINRA short interest",
@@ -52,9 +55,21 @@ SCALARS: dict[str, str] = {
     "insider_conviction": "SEC Form 4",
 }
 
+# Lines and derived items that say nothing of a bank or an insurer: its
+# operating cash flow is the movement of its loan book, and its debt is
+# its raw material.
+_NOT_A_BANKS = frozenset({
+    "fcf", "capex", "operating_cash_flow", "ebit", "ebitda", "nopat", "ev", "net_debt",
+    "total_debt", "invested_capital", "avg_invested_capital", "roic", "cogs", "gross_profit",
+    "gross_margin", "operating_margin", "fcf_margin", "inventory", "working_capital",
+    "current_assets", "current_liabilities", "current_ratio", "dso", "dio", "dpo",
+    "cash_conversion_cycle", "fcf_smooth", "fcf_growth_smooth", "depreciation_amortization",
+})
+
 FAMILIES = (
     "Valuation", "Quality", "Growth", "Capital returns", "Balance sheet",
-    "Accounting flags", "Market", "Insiders", "Custom",
+    "Financials and property", "Accounting flags", "Market", "Insiders",
+    "Custom",
 )
 
 
@@ -68,10 +83,16 @@ class Criterion:
     better: str
     description: str = ""
     not_for: tuple[str, ...] = ()
+    # Statement models the criterion exists for. Empty means all of them.
+    only_for: tuple[str, ...] = ()
     origin: str = "library"  # library | formula | upload
     tree: ast.Expression | None = field(default=None, compare=False, repr=False)
 
     def applies_to(self, statement_model: str, sector: str = "") -> bool:
+        if self.only_for and statement_model not in self.only_for:
+            return False
+        if statement_model in FINANCIAL_MODELS and "financial" in self.not_for:
+            return False
         return (
             statement_model not in self.not_for
             and sector.lower() not in self.not_for
@@ -147,6 +168,12 @@ def make_criterion(spec: dict, known: set[str], origin: str = "library") -> Crit
         raise FormulaError(
             f"{cid}: '{unknown[0]}' is not a line item or a criterion."
         )
+    not_for = tuple(spec.get("not_for") or ())
+    if origin == "formula" and not not_for and names_in(tree) & _NOT_A_BANKS:
+        # A reader's formula on free cash flow ranked Capital One first.
+        # Built on a line that does not describe a bank, it is not for
+        # banks - the same rule the library's own criteria follow.
+        not_for = ("financial",)
     return Criterion(
         id=cid,
         label=str(spec.get("label") or cid),
@@ -155,7 +182,8 @@ def make_criterion(spec: dict, known: set[str], origin: str = "library") -> Crit
         unit=unit,
         better=better,
         description=str(spec.get("description") or ""),
-        not_for=tuple(spec.get("not_for") or ()),
+        not_for=not_for,
+        only_for=tuple(spec.get("only_for") or ()),
         origin=origin,
         tree=tree,
     )

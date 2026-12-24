@@ -65,5 +65,6 @@ def research_notes(tickers: set[str], st=None, key: str | None = None) -> dict[s
             "metric": said.get("metric", ""),
             "value": said.get("value", ""),
             "record": said.get("record", ""),
+            "slug": sample.slug,
         }
     return out

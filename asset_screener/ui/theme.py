@@ -92,7 +92,11 @@ body, [data-testid="stAppViewContainer"] { font-family: var(--ui);
 .st-key-page { gap: var(--s4); }
 .st-key-analysis { max-width: var(--col); margin: 0 auto; width: 100%;
   padding: var(--s5) var(--s6) 0; gap: var(--s4); }
-/* The portfolio: a rail and a page, as the screen is. */
+/* The portfolio: a rail and a page, as the screen is. The page already
+   fills the window under the bar, so the container's own foot padding
+   is 48px more than the window: the page opened scrollable by exactly
+   that, and sat with its heading half under the bar. */
+[data-testid="stMainBlockContainer"]:has(.st-key-pf) { padding-bottom: 0; }
 .st-key-pf { width: 100%; }
 .st-key-pf [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-pf_rail) {
   display: grid; grid-template-columns: 336px minmax(0, 1fr); gap: 0;
@@ -417,6 +421,7 @@ table.as-profile th:nth-child(3), table.as-profile th:nth-child(4) { width: 23%;
 .as-meter i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
 .as-meter.good i { background: var(--good); }
 .as-meter.bad i { background: var(--bad); }
+.as-meter.short i { background: var(--bad); }
 /* Where a company stands, 0 to 100: a track, a tick at the middle, a mark. */
 .as-strip { display: inline-block; width: 132px; height: 4px; position: relative;
   background: var(--line); border-radius: 2px; vertical-align: middle; }
@@ -550,7 +555,17 @@ svg.as-chart .bar { fill: var(--ink); }
 svg.as-chart .bar.neg { fill: var(--ink2); }
 svg.as-chart .bar.good { fill: var(--good); }
 svg.as-chart .bar.bad { fill: var(--bad); }
+.as-quote { margin: 0; line-height: 1.5; text-wrap: pretty; }
+.as-links { list-style: none; margin: 0; padding: 0; }
+.as-links li { display: flex; justify-content: space-between; gap: var(--s4);
+  padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.as-links a { color: var(--accent); text-decoration: none; }
+.as-links a:hover { text-decoration: underline; }
+.as-links span { color: var(--ink2); white-space: nowrap; }
 svg.as-chart .track { fill: var(--line); }
+svg.as-chart .price { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+svg.as-chart .price.good { stroke: var(--good); }
+svg.as-chart .price.bad { stroke: var(--bad); }
 svg.as-chart .axis, svg.as-chart .grid { stroke: var(--line); stroke-width: 1; }
 svg.as-chart .frame { fill: none; stroke: var(--line); }
 svg.as-chart text { font-family: var(--ui); font-size: var(--t1); fill: var(--ink2); }

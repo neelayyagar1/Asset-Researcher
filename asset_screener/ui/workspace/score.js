@@ -119,6 +119,9 @@
     }
     var filters = (recipe.filters || []).filter(function (f) { return ctx.index[f.criterion] != null; });
     var minCov = recipe.min_coverage == null ? 2 / 3 : recipe.min_coverage;
+    /* The standing a missing figure is given, or null to leave it out. */
+    var fill = !recipe.missing || recipe.missing === "skip" ? null
+      : method === "percentile" ? (recipe.missing === "middle" ? 50.0 : 0.0) : (recipe.missing === "middle" ? 0.0 : -Z_LIMIT);
     var norms = active.map(function (pick) {
       var ci = ctx.index[pick.criterion], base = normalised(ctx, ci, !!recipe.within_sector, method);
       return { ci: ci, base: base, flip: directionOf(ctx, pick) !== "higher", w: pick.weight };
@@ -139,16 +142,20 @@
         excluded.push([i, data.V[fc][i] == null ? "No value for " + label : "Fails the filter on " + label]);
         continue;
       }
-      var applicable = 0, covered = 0, total = 0, flatTotal = 0, flatCount = 0, logTotal = 0, lowest = null;
-      var parts = new Array(norms.length);
+      var applicable = 0, covered = 0, filled = 0, total = 0, flatTotal = 0, flatCount = 0, logTotal = 0, lowest = null;
+      var parts = new Array(norms.length), used = new Array(norms.length);
       for (k = 0; k < norms.length; k++) {
         var n = norms[k];
-        if (ctx.na[n.ci][i]) { parts[k] = null; continue; }
+        if (ctx.na[n.ci][i]) { parts[k] = null; used[k] = null; continue; }
         applicable += n.w;
         var part = n.base[i];
-        if (part == null) { parts[k] = null; continue; }
+        if (part == null) {
+          parts[k] = null; used[k] = fill;
+          if (fill != null) { filled += n.w; total += n.w * fill; logTotal += n.w * Math.log(Math.max(fill, 0.5)); lowest = lowest == null ? fill : Math.min(lowest, fill); }
+          continue;
+        }
         if (n.flip) part = method === "percentile" ? 100.0 - part : -part;
-        parts[k] = part;
+        parts[k] = part; used[k] = part;
         covered += n.w;
         total += n.w * part;
         logTotal += n.w * Math.log(Math.max(part, 0.5));
@@ -163,9 +170,9 @@
           : "Data for only " + pct0(coverage) + " of the screen by weight"]);
         continue;
       }
-      var combined = combine === "geometric" ? Math.exp(logTotal / covered)
-        : combine === "weakest" ? (lowest == null ? 0.0 : lowest) : total / covered;
-      rows.push({ i: i, t: company.t, score: combined, rank: 0, coverage: coverage, covered: covered, parts: parts, equalRank: 0 });
+      var combined = combine === "geometric" ? Math.exp(logTotal / (covered + filled))
+        : combine === "weakest" ? (lowest == null ? 0.0 : lowest) : total / (covered + filled);
+      rows.push({ i: i, t: company.t, score: combined, rank: 0, coverage: coverage, covered: covered, filled: filled, parts: parts, used: used, equalRank: 0 });
       equal.push([company.t, flatTotal / flatCount]);
     }
     rows.sort(function (a, b) { return b.score - a.score || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0); });

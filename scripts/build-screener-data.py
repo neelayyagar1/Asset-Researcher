@@ -37,7 +37,7 @@ from asset_screener.ingest import (  # noqa: E402
     extract_facts, extract_filings, extract_identity,
 )
 from asset_screener.filing_facts import supplement  # noqa: E402
-from asset_screener.sectors import sector_for  # noqa: E402
+from asset_screener.sectors import sector_for, statement_model_for  # noqa: E402
 from asset_screener.store import CompanyRow, Store  # noqa: E402
 from asset_screener.universe import load_predecessors, load_universe  # noqa: E402
 
@@ -119,7 +119,9 @@ def stage_facts(store: Store, args) -> int:
             cik=cik, ticker=ticker,
             name=identity.name or payload.get("entityName", ticker),
             sic=identity.sic, sic_description=identity.sic_description,
-            statement_model=classify_sic(identity.sic, settings),
+            statement_model=statement_model_for(
+                identity.sic, ticker, classify_sic(identity.sic, settings)
+            ),
             sector=sector_for(identity.sic, ticker),
             exchange=identity.exchange,
             fiscal_year_end=identity.fiscal_year_end,

@@ -246,3 +246,30 @@ def strip(position: float | None, toned: bool = False) -> str:
         f'aria-label="{at:.0f} out of 100{said}">'
         f'<i style="left:{at:.1f}%"></i></span>'
     )
+
+
+def price_line(closes: list[float], title: str) -> str:
+    """A year of weekly closes as one line, with its high and low marked
+    on the axis. No grid: the shape is the whole message."""
+    if len(closes) < 2:
+        return ""
+    width, height, left, right, top, bottom = 720, 150, 8, 64, 10, 10
+    low, high = min(closes), max(closes)
+    span = (high - low) or 1.0
+    step = (width - left - right) / (len(closes) - 1)
+
+    def y(v: float) -> float:
+        return top + (height - top - bottom) * (1 - (v - low) / span)
+
+    points = " ".join(f"{left + i * step:.1f},{y(v):.1f}" for i, v in enumerate(closes))
+    kind = "good" if closes[-1] >= closes[0] else "bad"
+    end_x = left + (len(closes) - 1) * step
+    body = (
+        f'<line class="grid" x1="{left}" y1="{y(high):.1f}" x2="{end_x:.1f}" y2="{y(high):.1f}"/>'
+        f'<line class="grid" x1="{left}" y1="{y(low):.1f}" x2="{end_x:.1f}" y2="{y(low):.1f}"/>'
+        f'<polyline class="price {kind}" points="{points}"/>'
+        f'<circle class="bar {kind}" cx="{end_x:.1f}" cy="{y(closes[-1]):.1f}" r="3"/>'
+        f'<text x="{end_x + 8:.1f}" y="{y(high) + 4:.1f}">{high:,.2f}</text>'
+        f'<text x="{end_x + 8:.1f}" y="{y(low) + 4:.1f}">{low:,.2f}</text>'
+    )
+    return _svg(width, height, title, "Weekly closing price over one year.", body)

@@ -29,6 +29,15 @@
   }
   function rate(x) { return x == null ? "\u2014" : (x < 0 ? "\u2212" : "") + Math.abs(x * 100).toFixed(1) + "%"; }
   function share(x) { return Math.round(x * 100) + "%"; }
+  /* A difference between two returns, in points: +4.1 pts. */
+  function points(x) {
+    if (x == null || !isFinite(x)) return "\u2014";
+    var t = Math.abs(x * 100).toFixed(1);
+    return (x > 0 && +t !== 0 ? "+" : x < 0 && +t !== 0 ? "\u2212" : "") + t + " pts";
+  }
+  function corr(x) { if (x == null) return "\u2014"; var t = Math.abs(x).toFixed(2); return (+t === 0 ? "" : x < 0 ? "\u2212" : "+") + t; }
+  /* Does a range sit clear of nothing? */
+  function clear(b) { return b && (b[0] > 0 || b[1] < 0); }
   function ordinal(n) { var s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
   /* Make `old`'s children match `fresh`'s, changing as little as possible. */
@@ -69,15 +78,16 @@
   // ------------------------------------------------------------ the band
   function lead(a) {
     var cells = [], p = a.past, r = a.robust, pr = a.price, ag = a.against;
-    cells.push(["sec-past", "A year on", p && p.ok ? signed(p.quarters[0].mean) : "\u2014",
-      p && p.ok ? "what the top quarter of a year ago has made since. The whole list made <b>" + signed(p.all.mean) + "</b>"
+    cells.push(["sec-past", "A year on", p && p.ok ? points(p.gap) : "\u2014",
+      p && p.ok ? (a.short ? "the typical name in the most suspect quarter against the typical name on the list" : "the typical top-quarter name of a year ago against the typical name on the list") +
+        " (<b>" + signed(p.quarters[0].median) + "</b> and <b>" + signed(p.all.median) + "</b>)" + (clear(p.gapBand) ? "" : ". Within the range chance gives")
         : "No year of prices to test the screen on"]);
     cells.push(["sec-robust", "Weight-proof", r ? r.core + "<small>of " + r.n + "</small>" : "\u2014",
-      r ? "top names that stay there however the weights are moved" : "Too few companies to test"]);
+      r ? (r.fixed ? "top names; this screen has no weights to move" : "top names still there in at least nine of ten reweightings") : "Too few companies to test"]);
     cells.push(["sec-price", "Priced for less", pr ? pr.under + "<small>of " + pr.read + "</small>" : "\u2014",
-      pr ? "top names whose price needs less growth than they have delivered" : "No reading for these companies"]);
-    cells.push(["sec-against", "Bet against", ag ? ag.names.length + "<small>of " + ag.n + "</small>" : "\u2014",
-      ag ? "top names with short sellers, insiders, the price or the accounts against them" : "No reading for these companies"]);
+      pr ? "top names whose price needs less growth than they have delivered" + (pr.inScreen ? ". The screen ranks on this" : "") : "No reading for these companies"]);
+    cells.push(["sec-against", "Flagged", ag ? ag.names.length + "<small>of " + ag.n + "</small>" : "\u2014",
+      ag ? "top names with someone positioned against them or a mark on the accounts. Across the list, <b>" + share(ag.listFlagged / ag.list) + "</b>" : "No reading for these companies"]);
     return '<div class="an-lead">' + cells.map(function (c) {
       return '<button data-go="' + c[0] + '"><span class="k">' + c[1] + '</span><span class="v">' + c[2] + '</span><span class="n">' + c[3] + "</span></button>"; }).join("") + "</div>";
   }
@@ -103,44 +113,73 @@
     g += '<rect class="band" x="' + edge.toFixed(1) + '" y="' + T + '" width="' + (L + iw - edge).toFixed(1) + '" height="' + ih + '"/>';
     var dots = "", names = "", tops = p.points.filter(function (q) { return q.top; }).slice().sort(function (x, y) { return y.ret - x.ret; });
     var named = {}; tops.slice(0, 2).concat(tops.slice(-2)).forEach(function (q) { named[q.t] = 1; });
+    var taken = [];
     p.points.forEach(function (q) {
       var sel = q.t === env.sel, c = env.D.companies[q.i], out = q.ret > hi || q.ret < lo;
       dots += '<circle class="' + (sel ? "s" : q.top ? "t" : "") + (out ? " out" : "") + '" data-t="' + esc(q.t) + '" data-tip="' + esc(q.t + " \u00b7 " + (c ? c.n : "")) +
         '" data-tip2="Ranked ' + q.rank + " of " + p.ranked + " a year ago, " + signed(q.ret) + ' since" r="' + (sel ? 5 : q.top ? 3.5 : 2.5) +
         '" style="transform:translate(' + X(q.rank).toFixed(1) + "px," + Y(q.ret).toFixed(1) + 'px)"/>';
-      if (sel || named[q.t]) {
+      /* A name is not printed over another one. */
+      var crowded = taken.some(function (b) { return Math.abs(b[0] - X(q.rank)) < 44 && Math.abs(b[1] - Y(q.ret)) < 14; });
+      if (sel || (named[q.t] && !crowded)) {
+        taken.push([X(q.rank), Y(q.ret)]);
         var flip = X(q.rank) > L + iw - 48;
-        names += '<text class="nm' + (sel ? " s" : "") + '" x="' + (X(q.rank) + (flip ? -7 : 7)).toFixed(1) + '" y="' + (Y(q.ret) - 6).toFixed(1) + '" text-anchor="' + (flip ? "end" : "start") + '">' + esc(q.t) + "</text>";
+        /* Above the dot, or below it where above would leave the frame. */
+        var up = Y(q.ret) - 6 > T + 10;
+        names += '<text class="nm' + (sel ? " s" : "") + '" x="' + (X(q.rank) + (flip ? -7 : 7)).toFixed(1) + '" y="' + (Y(q.ret) + (up ? -6 : 14)).toFixed(1) + '" text-anchor="' + (flip ? "end" : "start") + '">' + esc(q.t) + "</text>";
       }
     });
     g += dots + names + '<text class="ax" x="' + L + '" y="' + (H - 6) + '">\u2190 ranked lower a year ago</text>' +
       '<text class="ax" x="' + (L + iw) + '" y="' + (H - 6) + '" text-anchor="end">ranked higher \u2192</text>';
     return '<div class="plot"><svg viewBox="0 0 ' + W + " " + H + '" height="' + H + '" role="img" aria-label="Each company\u2019s rank a year ago against its price change since">' + g + "</svg></div>";
   }
+  function range(b) { return b ? "between " + points(b[0]) + " and " + points(b[1]) : ""; }
   function past(a, env) {
     var p = a.past;
     if (!p) return "";
     if (!p.ok) return section("sec-past", "Has it worked?", "This screen cannot be run on last year\u2019s figures.", "",
       p.missing.length ? "A year ago there was no figure for " + p.missing.map(function (m) { return esc(m.label); }).join(", ") + ", and too little of the screen is left without " + plural(p.missing.length, "it", "them") + "." :
         "Too few companies had the data for it a year ago.", true);
-    var q = p.quarters, top = q[0], names = ["Top quarter", "Second", "Third", "Bottom quarter"];
-    var peak = 0.01; q.forEach(function (x) { peak = Math.max(peak, Math.abs(x.mean)); }); peak = Math.max(peak, Math.abs(p.all.mean));
-    var gap = top.mean - p.all.mean;
-    var finding = "Ranked a year ago, the top quarter has made " + signed(top.mean) + " since. The whole list made " + signed(p.all.mean) + ".";
+    var q = p.quarters, top = q[0], short = a.short;
+    var names = short ? ["Most suspect quarter", "Second", "Third", "Least suspect quarter"] : ["Top quarter", "Second", "Third", "Bottom quarter"];
+    var peak = 0.01; q.forEach(function (x) { peak = Math.max(peak, Math.abs(x.median)); }); peak = Math.max(peak, Math.abs(p.all.median));
+    /* A short screen works when its top quarter does WORSE than the list. */
+    var good = function (x) { return short ? x < 0 : x > 0; };
+    var settled = clear(p.gapBand), insideSettled = clear(p.inside.band);
+    var finding = "Ranked a year ago, the typical name in the " + (short ? "most suspect" : "top") + " quarter has made " + signed(top.median) + " since, against " + signed(p.all.median) + " for the typical name on the list" +
+      (settled ? "." : ". The gap is inside what chance gives.");
     var bars = '<div class="qs">' + q.map(function (x, k) {
-      return '<div class="q' + (k === 0 ? " top" : "") + '"><span class="nm">' + names[k] + '</span><span class="bar"><u class="' + (x.mean < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(x.mean) / peak) +
-        '"></u></span><span class="fg">' + signed(x.mean) + "<small>median " + signed(x.median) + "</small></span></div>"; }).join("") +
-      '<div class="q all"><span class="nm">Everyone ranked</span><span class="bar"><u class="' + (p.all.mean < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(p.all.mean) / peak) +
-      '"></u></span><span class="fg">' + signed(p.all.mean) + "<small>median " + signed(p.all.median) + "</small></span></div></div>";
-    var facts = '<dl class="facts"><div><dt>Top quarter against the list</dt><dd class="' + (gap >= 0 ? "up" : "dn") + '">' + signed(gap) + "</dd></div>" +
-      "<div><dt>Top quarter against the bottom</dt><dd class=\"" + (p.spread >= 0 ? "up" : "dn") + '">' + signed(p.spread) + "</dd></div>" +
-      "<div><dt>Top-quarter names that beat the typical company</dt><dd>" + p.beat + " of " + p.of + "</dd></div>" +
-      "<div><dt>Rank and return together <small>1 is perfectly, 0 is not at all</small></dt><dd>" + (p.ic == null ? "\u2014" : (p.ic < 0 ? "\u2212" : "") + Math.abs(p.ic).toFixed(2)) + "</dd></div></dl>";
+      return '<div class="q' + (k === 0 ? " top" : "") + '"><span class="nm">' + names[k] + '</span><span class="bar"><u class="' + (x.median < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(x.median) / peak) +
+        '"></u></span><span class="fg">' + signed(x.median) + "<small>average " + signed(x.mean) + "</small></span></div>"; }).join("") +
+      '<div class="q all"><span class="nm">Everyone ranked</span><span class="bar"><u class="' + (p.all.median < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(p.all.median) / peak) +
+      '"></u></span><span class="fg">' + signed(p.all.median) + "<small>average " + signed(p.all.mean) + "</small></span></div></div>";
+    var verdict = function (x, b) { return clear(b) ? (good(x) ? "up" : "dn") : "flat"; };
+    var facts = '<dl class="facts"><div><dt>' + (short ? "Most suspect quarter" : "Top quarter") + " against the list <small>the typical name in each; " + range(p.gapBand) + " on other draws of the same companies</small></dt><dd class=\"" + verdict(p.gap, p.gapBand) + '">' + points(p.gap) + "</dd></div>" +
+      "<div><dt>The same, within sectors <small>each company against its own sector\u2019s average; " + range(p.inside.band) + "</small></dt><dd class=\"" + verdict(p.inside.gap, p.inside.band) + '">' + points(p.inside.gap) + "</dd></div>" +
+      "<div><dt>" + (short ? "Most suspect" : "Top-quarter") + " names that beat the typical company</dt><dd>" + p.beat + " of " + p.of + "</dd></div>" +
+      "<div><dt>Rank and return together <small>1 is perfectly, 0 is not at all. Under " + p.icBand.toFixed(2) + " either way is not different from 0</small></dt><dd class=\"" +
+        (p.ic != null && Math.abs(p.ic) > p.icBand ? (good(p.ic) ? "up" : "dn") : "flat") + '">' + corr(p.ic) + "<small>" + corr(p.inside.ic) + " within sectors</small></dd></div></dl>";
+    var crit = "";
+    if (p.criteria && p.criteria.length > 1) crit = '<div class="an-sub"><span class="label">Which criteria earned their weight</span><div class="rows ic">' +
+      '<div class="rowx head"><span class="nm">Criterion, as it stood a year ago</span><span class="fg">With return</span><span class="fg">Within sectors</span></div>' + p.criteria.map(function (c) {
+        var real = c.icInside != null && c.band != null && Math.abs(c.icInside) > c.band;
+        return '<div class="rowx" data-c="' + esc(c.id) + '"><span class="nm" title="' + esc(c.label) + '">' + esc(c.label) + '<small>' + c.n + " companies</small></span><span class=\"fg\">" + corr(c.ic) +
+          '</span><span class="fg ' + (real ? (good(c.icInside) ? "up" : "dn") : "flat") + '">' + corr(c.icInside) + (real ? "" : "<small>not different from 0</small>") + "</span></div>"; }).join("") + "</div></div>";
+    var quarterly = "";
+    if (a.periods) quarterly = '<div class="an-sub"><span class="label">Quarter by quarter</span><p class="lede"><b>' + a.periods.led + " of " + a.periods.names.length + "</b> " + plural(a.periods.names.length, "quarter", "quarters") +
+      " went the screen\u2019s way within sectors.</p><div class=\"rows ic\"><div class=\"rowx head\"><span class=\"nm\">Ranked on, followed to</span><span class=\"fg\">Against the list</span><span class=\"fg\">Within sectors</span></div>" +
+      a.periods.names.map(function (x) {
+        return '<div class="rowx"><span class="nm">' + day(x.as_of) + " to " + day(x.end) + "<small>" + x.n + ' companies</small></span><span class="fg">' + points(x.gap) + '</span><span class="fg ' + (good(x.gapInside) ? "up" : "dn") + '">' + points(x.gapInside) + "</span></div>"; }).join("") + "</div></div>";
+    var best = p.inside.sectors[0], worst = p.inside.sectors[p.inside.sectors.length - 1];
     var cap = "The screen was run on what had been filed by " + day(p.as_of) + ", at that day\u2019s prices, and each company\u2019s price followed to " + day(p.end) +
-      ". " + p.n + " companies. Each dot is one: further right was ranked higher, higher up has gained more, the shaded band is the top quarter and the dashed line is the typical company. " +
-      "<b>One year is one draw, not proof.</b> The companies are today\u2019s list, so one that was bought or dropped during the year is not here to count against the screen. Price change only; dividends are left out." +
+      ". " + p.n + " companies. Figures are the typical (median) name, so one stock cannot carry a quarter; the average is beside each. Each dot is one company: further right was ranked higher, higher up has gained more, the shaded band is the top quarter and the dashed line is the typical company. Dots past the frame are drawn on its edge. " +
+      "<b>One year is one draw, not proof.</b> These figures move as you move the weights, and weights chosen to make them look good have been fitted to one year. The range beside each gap is where it falls 19 times in 20 when the same companies are drawn again at random, and a range that includes zero means the gap could be chance. " +
+      (best && worst && best !== worst ? "Sectors moved far apart over the year (" + esc(best.s) + " " + signed(best.mean) + ", " + esc(worst.s) + " " + signed(worst.mean) + "), which is why the gap is also given within sectors. " : "") +
+      "The companies are today\u2019s list: one bought or dropped during the year is not here to count against the screen, and one added because it rose is. " +
+      (env.D.then.paid ? "The return is the price change plus the dividends per share filed for the trailing twelve months (" + env.D.then.paid + " companies paid one); the quarterly table is price change alone." : "Price change only; dividends are left out.") +
+      (short ? " This is a short screen, so it has worked where its most suspect quarter did worse than the list." : "") +
       (p.missing.length ? " There was no figure a year ago for " + p.missing.map(function (m) { return esc(m.label); }).join(", ") + ", so the screen was run without " + plural(p.missing.length, "it", "them") + "." : "");
-    return section("sec-past", "Has it worked?", finding, '<div class="split"><div>' + bars + facts + "</div>" + scatter(p, env) + "</div>", cap, true);
+    return section("sec-past", "Has it worked?", finding, '<div class="split"><div>' + bars + facts + "</div>" + scatter(p, env) + '</div><div class="split even">' + (crit || "<div></div>") + (quarterly || "<div></div>") + "</div>", cap, true);
   }
 
   function moved(a, env) {
@@ -150,12 +189,35 @@
       return who(env, m.t, m.i, '<span class="mvx"><span class="was">' + m.was + '</span><i class="' + kind + '"></i><b>' + m.rank + "</b></span>" +
         '<span class="fg' + (m.lag && kind === "up" ? " lag" : "") + '">' + signed(m.ret) + (m.lag && kind === "up" ? "<small>price has not followed</small>" : "") + "</span>", "c3"); };
     var list = function (title, items, kind, none) {
-      return '<div><h4><span>' + title + "</span><span>Rank then, now \u00b7 price since</span></h4>" + (items.length ? items.map(function (m) { return row(m, kind); }).join("") : "<p>" + none + "</p>") + "</div>"; };
+      var shown = items.slice(0, 8);
+      return '<div><h4><span>' + title + "</span><span>Rank then, now \u00b7 price since</span></h4>" + (shown.length ? shown.map(function (m) { return row(m, kind); }).join("") +
+        (items.length > shown.length ? '<p class="more">and ' + (items.length - shown.length) + " more</p>" : "") : "<p>" + none + "</p>") + "</div>"; };
+    var quiet = p.quietNames && p.quietNames.length ? '<div class="an-sub"><span class="label">Climbed into the top quarter, and the price has not followed</span><p class="lede"><b>' + p.quiet + "</b> " +
+      plural(p.quiet, "company has", "companies have") + " climbed into the top " + p.edge + " while gaining less than the typical company (" + signed(p.all.median) + "). The filings moved and the price did not.</p>" +
+      '<div class="grid2" style="--n:' + Math.ceil(p.quietNames.length / 2) + '">' + p.quietNames.map(function (m) { return row(m, "up"); }).join("") + "</div></div>" : "";
     return section("sec-move", "Who has moved on it?",
       fresh ? fresh + " of today\u2019s top " + p.top + " " + plural(fresh, "was", "were") + " not there a year ago." : "Today\u2019s top " + p.top + " were all there a year ago.",
-      '<div class="mv">' + list("Climbed into the top quarter", p.up, "up", "Nobody has climbed into it.") + list("Fell out of it", p.down, "dn", "Nobody has fallen out of it.") + "</div>",
-      "The same screen run on the two dates. A company climbs when its own figures improve against everyone else\u2019s" +
-      (p.quiet ? ". <b>" + p.quiet + "</b> of the climbers now in the top quarter gained less than the typical company (" + signed(p.all.median) + ") while they climbed: the filings moved and the price did not." : "."), true);
+      '<div class="mv">' + list("New to the top " + p.top, p.up, "up", "Nobody is new to it.") + list("Fell out of the top " + p.top, p.down, "dn", "Nobody has fallen out of it.") + "</div>" + quiet,
+      "The same screen run on the two dates. A company climbs when its own figures improve against everyone else\u2019s. A company with no rank a year ago is not listed.", true);
+  }
+
+  // ------------------------------------------------------------- overlap
+  function overlap(a, env) {
+    var o = a.overlap; if (!o || (!o.twins.length && !o.styles.length)) return "";
+    /* A style the screen ranks on is no discovery: only one it does NOT
+       name can be "under another name". */
+    var first = o.close[0], lead = o.styles.filter(function (t) { return !t.own; })[0];
+    var finding = first ? esc(first.la) + " and " + esc(first.lb) + " rank companies nearly alike, so together they count for more than their weights say."
+      : lead && Math.abs(lead.rho) >= 0.5 ? "The score ranks companies much as plain " + esc(lead.name.toLowerCase()) + " does, though " + esc(lead.name.toLowerCase()) + " is not one of its criteria."
+      : "No two criteria rank companies alike, and the score is not a familiar style under another name.";
+    var bar = function (rho) { return '<span class="bar1 mid"><u class="' + (rho < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(rho) / 2) + '"></u></span>'; };
+    var left = o.twins.length ? '<div><h4><span>Criteria against each other</span><span>1 is the same ranking</span></h4><div class="rows">' + o.twins.slice(0, 6).map(function (t) {
+      return '<div class="rowx"><span class="nm" title="' + esc(t.la + " and " + t.lb) + '">' + esc(t.la) + " \u00b7 " + esc(t.lb) + "</span>" + bar(t.rho) + '<span class="fg">' + corr(t.rho) + "</span></div>"; }).join("") + "</div></div>" : "<div></div>";
+    var right = o.styles.length ? '<div><h4><span>The score against familiar styles</span><span>1 is the same ranking</span></h4><div class="rows">' + o.styles.map(function (t) {
+      return '<div class="rowx" data-c="' + esc(t.id) + '"><span class="nm">' + esc(t.name) + (t.own ? "<small>in this screen</small>" : "") + "</span>" + bar(t.rho) + '<span class="fg">' + corr(t.rho) + "</span></div>"; }).join("") + "</div></div>" : "<div></div>";
+    return section("sec-overlap", "Is this several signals or one?", finding, '<div class="mv">' + left + right + "</div>",
+      "Left: how alike each pair of criteria ranks the companies on this screen, most alike first. Two criteria near 1 are one opinion held twice. Right: how alike the finished score ranks them to five plain styles, each a single criterion " +
+      "(operating profit over enterprise value, twelve-month momentum, return on invested capital, market value, and low volatility). A score close to one of them is that style, whatever it is called.", true);
   }
 
   // -------------------------------------------------------------- robust
@@ -164,8 +226,8 @@
     var e = a.equal, ws = env.res.active.map(function (p) { return p.weight; });
     var flat = ws.every(function (x) { return x === ws[0]; });
     var finding = r.fixed ? (a.combine === "weakest" ? "With the weakest criterion deciding, the weights change nobody\u2019s place." : "One criterion, so there are no weights to move.")
-      : r.core === r.n ? "All of the top " + r.n + " stay there however the weights are moved."
-      : r.core + " of the top " + r.n + " stay there however the weights are moved.";
+      : (r.core === r.n ? "All of the top " + r.n + " hold" : r.core + " of the top " + r.n + " " + plural(r.core, "holds its", "hold their")) +
+        " place in at least nine reweightings out of ten; " + (r.always === r.n ? "all" : r.always) + " in every one.";
     if (r.fixed) return section("sec-robust", "Which names survive a change of weights?", finding, "", "", true);
     var cells = '<div class="grid2" style="--n:' + Math.ceil(r.names.length / 2) + '">' + r.names.map(function (x) {
       var cls = x.stay >= 0.9 ? "core" : x.stay < 0.5 ? "shaky" : "";
@@ -184,7 +246,7 @@
       (flat ? "" : '<div class="mv">' + list("Raised by your weights", e.up, "up", "\u25b2") + list("Lowered by your weights", e.down, "dn", "\u25bc") + "</div>") + "</div>";
     return section("sec-robust", "Which names survive a change of weights?", finding, '<div class="split even"><div>' + cells + '</div><div class="stack">' + side + "</div></div>",
       "Every weight was moved at random to between half and double what you set, " + r.runs + " times, and the companies ranked again each time. The bar is how often each of today\u2019s top " + r.n +
-      " was still in it. A name that stays is there whatever you think the weights should be.", true);
+      " was still in it. A name that stays does not depend on the exact weights. This moves the weights only: it does not test the choice of criteria, of percentile or z-score, or what is done about missing figures.", true);
   }
 
   // --------------------------------------------------------------- price
@@ -203,9 +265,9 @@
     var finding = p.under ? p.under + " of the top " + p.read + " " + plural(p.under, "is", "are") + " priced for less growth than " + plural(p.under, "it has", "they have") + " delivered."
       : "Every one of the top " + p.read + " is priced for more growth than it has delivered.";
     return section("sec-price", "What does the price expect of them?", finding,
-      '<div class="legend"><span><i class="o"></i>Growth the price needs</span><span><i></i>Growth delivered, five years</span></div>' + rows,
-      "<b>Needs</b> is the yearly growth in free cash flow that today\u2019s price requires for ten years, at an 8.5% discount rate and 2.5% growth after that. <b>Did</b> is the growth of free cash flow over the last five years, as filed. " +
-      "Across everyone ranked, " + p.listUnder + " of " + p.listRead + " are priced for less than they did. The two rates are conventions, the same for every company; banks, insurers and property trusts are left out." +
+      '<div class="legend"><span><i class="o"></i>Growth the price needs</span><span><i></i>Growth delivered</span></div>' + rows,
+      "<b>Needs</b> is the yearly growth in free cash flow that today\u2019s price requires for ten years, at an 8.5% discount rate and 2.5% growth after that. <b>Did</b> is the yearly growth of free cash flow between two three-year averages four years apart, as filed, so one unusual year sets neither end. " +
+      "Across everyone ranked, " + p.listUnder + " of " + p.listRead + " are priced for less than they did. The two rates are conventions, the same for every company; banks, insurers, property trusts and utilities are left out, and so is any company whose free cash flow was negative or next to nothing at either end." +
       (p.read < p.n ? " " + (p.n - p.read) + " of the top " + p.n + " have no reading." : "") +
       (p.inScreen ? " Your screen already ranks on this, so its top names are chosen for it." : ""));
   }
@@ -226,20 +288,29 @@
   }
   function against(a, env) {
     var g = a.against; if (!g) return "";
-    var rows = g.names.map(function (x) {
-      return who(env, x.t, x.i, '<span class="chips">' + x.flags.map(function (f) {
-        return '<span class="chip2" title="' + esc(name(env, f.id)) + '"><i>' + KIND[f.kind] + "</i>" + esc(flagText(env, f)) + "</span>"; }).join("") + "</span>", "c2 tall"); }).join("");
-    var finding = g.names.length ? g.names.length + " of the top " + g.n + " " + plural(g.names.length, "has", "have") + " somebody on the other side."
-      : "Nobody is on the other side of the top " + g.n + ".";
+    var row = function (x, positioned) {
+      var flags = x.flags.filter(function (f) { return (f.kind === "shorts" || f.kind === "price" || f.kind === "insiders") === positioned; });
+      return who(env, x.t, x.i, '<span class="chips">' + flags.map(function (f) {
+        return '<span class="chip2" title="' + esc(name(env, f.id)) + '"><i>' + KIND[f.kind] + "</i>" + esc(flagText(env, f)) + "</span>"; }).join("") + "</span>", "c2 tall"); };
+    var block = function (title, items, positioned, none) {
+      return '<div><h4><span>' + title + "</span><span>" + items.length + " of " + g.n + "</span></h4>" + (items.length ? items.map(function (x) { return row(x, positioned); }).join("") : "<p>" + none + "</p>") + "</div>"; };
+    var finding = g.names.length ? g.positioned.length + " of the top " + g.n + " " + plural(g.positioned.length, "has", "have") + " someone positioned against " + plural(g.positioned.length, "it", "them") + ", and " +
+        g.accounts.length + " " + plural(g.accounts.length, "has", "have") + " a mark on the accounts."
+      : g.partly ? "None of the top " + g.n + " is flagged, though " + g.partly + " could not be read on every test." : "None of the top " + g.n + " is flagged on any test.";
     var extra = "";
     if (g.buying.length) extra += '<div class="an-sub"><span class="label">Top names their own insiders are buying</span>' + g.buying.map(function (x) {
       return who(env, x.t, x.i, '<span class="say">Ranked ' + x.rank + ". " + x.buyers + " insiders bought in the last three months</span>", "c2"); }).join("") + "</div>";
     if (g.contrary.length) extra += '<div class="an-sub"><span class="label">In your bottom quarter, and insiders are buying</span>' + g.contrary.map(function (x) {
       return who(env, x.t, x.i, '<span class="say">Ranked ' + x.rank + " of " + a.n + ". " + x.buyers + " insiders bought in the last three months</span>", "c2"); }).join("") + "</div>";
-    return section("sec-against", "Who is betting against the top names?", finding, rows + extra,
-      "A name is listed when short interest or net insider selling is in the highest twentieth of all companies, its price change over twelve months is in the lowest tenth, " +
-      "profit is further ahead of cash or receivables further ahead of revenue than at nineteen companies in twenty, its Beneish M-score is above \u22121.78 (the published line), or it has filed late or withdrawn past accounts in three years. " +
-      "Across everyone ranked, " + g.listFlagged + " of " + g.list + " are listed (" + share(g.listFlagged / g.list) + "). None of this says the screen is wrong. Each is someone with money or a signature on the other side, and worth knowing before the first hour of work.", true);
+    var expect = g.listFlagged / g.list * g.n;
+    return section("sec-against", "What stands against the top names?", finding,
+      '<div class="mv">' + block("Positioned against", g.positioned, true, "Nobody.") + block("Marks on the accounts and filings", g.accounts, false, "None.") + "</div>" + extra,
+      "<b>Positioned against</b>: short interest or net insider selling in the highest twentieth of all companies, or a price change over twelve months in the lowest tenth. Most companies\u2019 insiders are net sellers, so only the heaviest selling counts. " +
+      "<b>Marks on the accounts</b>: profit further ahead of cash, or receivables further ahead of revenue, than at nineteen companies in twenty; a Beneish M-score above \u22121.78 (the published line); or a late filing or withdrawn accounts in three years. Nobody is betting on these: they are a reason to read further. " +
+      "Across everyone ranked, " + g.listFlagged + " of " + g.list + " are flagged (" + share(g.listFlagged / g.list) + "), so about " + Math.round(expect) + " of any " + g.n + " would be." +
+      (g.partly ? " " + g.partly + " of the unflagged top names had no figure for at least one test; unflagged there means untested, not clean." : "") +
+      (env.D.dates && env.D.dates.short ? " Short interest is as FINRA reported it for " + esc(env.D.dates.short) + "." : "") +
+      (g.own.length ? " " + g.own.map(function (o) { return esc(o.label); }).join(", ") + " " + plural(g.own.length, "is", "are") + " left out of the tests because this screen ranks on " + plural(g.own.length, "it", "them") + "." : ""), true);
   }
 
   // ---------------------------------------------------------------- flaw
@@ -253,21 +324,25 @@
         return who(env, x.t, x.i, '<span class="mvx"><span class="was">' + x.rank + '</span><i class="up"></i><b>' + x.would + '</b></span><span class="say">held back by <b>' + esc(x.label) + "</b>, " +
           env.fmt(x.value, unit(env, x.id)) + (pct ? " (beats " + Math.round(x.part) + "%)" : "") + "</span>", "c3 wide3"); }).join(""),
       first ? "Each company outside the top " + f.n + " was scored again without its own weakest criterion and placed among the scores as they stand. " + f.found + " would be in the top " + f.n +
-        "; the nearest are shown. Whether the one figure is temporary, or matters as much as you weighted it, is a question for the filings." : "");
+        "; the nearest are shown. Taking away anyone\u2019s worst figure raises their score, so the count means little: the list is where to look. Whether the one figure is temporary, or matters as much as you weighted it, is a question for the filings." : "");
   }
 
   // --------------------------------------------------------------- pairs
   function pairs(a, env) {
     var p = a.pairs; if (!p) return "";
+    if (p.all) return section("sec-pairs", "Same industry, same score, different price", "This screen ranks on price alone, so there is nothing else to match two companies on.", "", "");
     var first = p.names[0], side = function (x, cls) {
-      return '<button class="side ' + cls + (x.t === env.sel ? " sel" : "") + '" data-t="' + esc(x.t) + '"><b>' + esc(x.t) + "</b><span>rank " + x.rank + '</span><strong>' + rate(x.y) + "</strong></button>"; };
+      return '<button class="side ' + cls + (x.t === env.sel ? " sel" : "") + '" data-t="' + esc(x.t) + '"><b>' + esc(x.t) + "</b><span>rank " + x.rank +
+        (x.flags ? ' \u00b7 <em class="warn">' + x.flags + " " + plural(x.flags, "flag", "flags") + "</em>" : "") + '</span><strong>' + rate(x.y) + "</strong></button>"; };
     var finding = first ? esc(first.cheap.t) + " and " + esc(first.dear.t) + " score alike. One yields " + rate(first.cheap.y) + " on its price and the other " + rate(first.dear.y) + "."
-      : "No two names in one sector score alike at very different prices.";
-    return section("sec-pairs", "Same sector, same score, different price", finding,
+      : "No two names in one industry score alike at very different prices.";
+    return section("sec-pairs", "Same industry, same score, different price", finding,
       p.names.map(function (x) {
         return '<div class="pair"><span class="label">' + esc(x.sector) + "</span>" + side(x.cheap, "cheap") + '<span class="vs">' + x.ratio.toFixed(1) + "\u00d7</span>" + side(x.dear, "dear") + "</div>"; }).join(""),
-      first ? "Pairs from the top quarter of the ranking, in one sector, whose scores are within " + (a.method === "zscore" ? p.near + " standard deviations" : p.near + " points") + " of each other. The figure is " +
-        esc(p.label) + ": what the business earns on what the market asks for it. The screen cannot tell the two apart and the market can. Sector labels are broad, so a pair can be two different businesses." : "");
+      "Pairs from the top quarter of the ranking, in one sector and one industry group, whose scores are within " + (a.method === "zscore" ? p.near + " standard deviations" : p.near + " points") + " of each other" +
+        (p.priced.length ? ", judged without " + p.priced.map(esc).join(", ") + " because a screen that ranks on price cannot also be asked which name is cheaper" : "") + ". The figure is " +
+        esc(p.label) + ": what the business earns on what the market asks for it. A pair is only shown where the dearer side still earns " + rate(p.floor) + " on its price; under that the comparison is with nearly nothing. " +
+        "A name marked with flags is in the section above, and a cheap price with flags on it is often cheap for that reason.");
   }
 
   // --------------------------------------------------------------- notes
@@ -277,7 +352,8 @@
     return section("sec-notes", "What the research notes found",
       n.names.length + " " + plural(n.names.length, "company", "companies") + " here " + plural(n.names.length, "has", "have") + " a full research note.",
       n.names.map(function (x) {
-        return who(env, x.t, x.i, '<span class="quote"><q>' + esc(x.finding) + "</q><small>" + (x.rank == null ? "Not ranked on this screen" : "Ranked " + x.rank + " of " + n.of) +
+        var held = env.D.notes[x.t] || {};
+        return who(env, x.t, x.i, '<span class="quote">' + (held.title ? "<i>" + esc(held.title) + "</i>" : "") + "<q>" + esc(x.finding) + "</q><small>" + (x.rank == null ? "Not ranked on this screen" : "Ranked " + x.rank + " of " + n.of) +
           (x.metric && x.value ? " \u00b7 " + esc(x.metric) + " " + esc(x.value) + (x.record ? ", filed " + esc(x.record) : "") : "") + "</small></span>", "c2 tall"); }).join("") +
         (env.D.researcher ? '<a class="lnk" href="' + esc(env.D.researcher) + '" target="_blank" rel="noopener">Read the notes in Asset Researcher</a>' : ""),
       "Each line is the note\u2019s own finding, as written: the one thing that note says which the screen\u2019s numbers do not. The screen ranks " + env.D.companies.length +
@@ -303,12 +379,12 @@
     var held = el.querySelector(".plot");
     if (held && held.clientWidth) plotWidth = held.clientWidth;
     else if (el.clientWidth) plotWidth = Math.min(560, (el.clientWidth - 112) / 2);
-    var one = past(a, env) + moved(a, env) + robust(a, env);
+    var one = past(a, env) + moved(a, env) + robust(a, env) + overlap(a, env);
     var two = price(a, env) + pairs(a, env) + against(a, env);
     var three = flaw(a, env) + left(a, env) + notes(a, env);
     morph(el, lead(a) +
-      chapter(1, "Does it hold up?", "Against last year, and against your own choice of weights.") + '<div class="an-grid">' + one + "</div>" +
-      (two ? chapter(2, "What is already in the price?", "What the market, short sellers and insiders make of the names on top.") + '<div class="an-grid">' + two + "</div>" : "") +
+      chapter(1, "Does it hold up?", "Against last year, against your own choice of weights, and against plain styles.") + '<div class="an-grid">' + one + "</div>" +
+      (two ? chapter(2, "What is already in the price?", "What the price, short sellers, insiders and the accounts say of the names on top.") + '<div class="an-grid">' + two + "</div>" : "") +
       chapter(3, "Where to look next", "Names the ranking nearly found, names it left out, and what has been written.") + '<div class="an-grid">' + three + "</div>");
     // The plot is drawn to the width it was given. If that was a guess, draw again.
     var now = el.querySelector(".plot");
@@ -319,11 +395,47 @@
   function tease(a) {
     if (!a) return "";
     var p = a.past, r = a.robust, g = a.against;
-    if (p && p.ok) return "Ranked a year ago, this screen\u2019s top quarter has made " + signed(p.quarters[0].mean) + " since; the whole list made " + signed(p.all.mean);
-    if (r && !r.fixed) return r.core + " of the top " + r.n + " stay there however the weights are moved";
-    if (g && g.names.length) return g.names.length + " of the top " + g.n + " have somebody betting against them";
+    if (p && p.ok) {
+      var t = Math.abs(p.gap * 100).toFixed(1), side = a.short ? "most suspect quarter" : "top quarter";
+      return "A year on, the typical name in this screen\u2019s " + side + " is " + (+t === 0 ? "level with" : t + " points " + (p.gap > 0 ? "ahead of" : "behind")) +
+        " the typical name on the list (" + signed(p.quarters[0].median) + " against " + signed(p.all.median) + ")";
+    }
+    if (r && !r.fixed) return r.core + " of the top " + r.n + " hold their place in at least nine reweightings out of ten";
+    if (g && g.names.length) return g.names.length + " of the top " + g.n + " are flagged";
     return "See where this ranking leads";
   }
 
-  root.AnalysisView = { draw: draw, tease: tease, sync: sync, signed: signed };
+  /* Everything the analysis says about ONE company, for the panel that
+     opens when it is clicked. The sections above are organised by
+     question; someone who has opened a name wants them by name. */
+  function dossier(a, env, r) {
+    if (!a) return "";
+    var t = r.t, ctx = env.ctx, lines = [], first = function (xs) { return (xs || []).filter(function (x) { return x.t === t; })[0]; };
+    var value = function (id) { var ci = ctx.index[id]; return ci == null ? null : env.D.V[ci][r.i]; };
+    var p = a.past;
+    if (p && p.ok && p.was[t] != null) {
+      var ret = env.D.then.ret[r.i];
+      lines.push(["A year ago", "Ranked " + p.was[t] + " then, " + r.rank + " now" + (ret == null ? "." : ". The price has moved " + signed(ret) + " since, against " + signed(p.all.median) + " for the typical company.")]);
+    }
+    var rb = a.robust && !a.robust.fixed ? first(a.robust.names) || first(a.robust.knocking) : null;
+    if (rb) lines.push(["Weights", "In the top " + a.robust.n + " in " + share(rb.stay) + " of " + a.robust.runs + " reweightings" + (rb.lean ? ". Leans most on " + rb.lean.label + "." : ".")]);
+    var need = value("implied_growth"), gap = value("expectations_gap");
+    if (need != null && gap != null) lines.push(["Price", "The price needs free cash flow to grow " + rate(need) + " a year. It has grown " + rate(need - gap) + ". " + (gap < 0 ? "Priced for less than it has done." : "Priced for more than it has done.")]);
+    var flags = root.Analysis ? root.Analysis.flagger(ctx, null).read(r.i) : { flags: [], tested: 0 };
+    if (flags.flags.length) lines.push(["Against it", flags.flags.map(function (f) { return KIND[f.kind] + ": " + flagText(env, f); }).join(". ") + "."]);
+    else if (flags.tested) lines.push(["Against it", "Nothing flagged on the " + flags.tested + " " + plural(flags.tested, "test", "tests") + " that could be read."]);
+    var fl = a.flaw && first(a.flaw.names);
+    if (fl) lines.push(["One criterion away", "Would rank " + ordinal(fl.would) + " without its " + fl.label + "."]);
+    var pair = a.pairs && (a.pairs.names || []).filter(function (x) { return x.cheap.t === t || x.dear.t === t; })[0];
+    if (pair) { var other = pair.cheap.t === t ? pair.dear : pair.cheap;
+      lines.push(["Pair", "Scores like " + other.t + " (rank " + other.rank + "), which yields " + rate(other.y) + " on its price against " + rate((pair.cheap.t === t ? pair.cheap : pair.dear).y) + " here."]); }
+    var note = env.D.notes && env.D.notes[t];
+    if (note) lines.push(["Research note", "\u201c" + note.finding + "\u201d"]);
+    if (!lines.length) return "";
+    return '<h4><span class="label">What the analysis says</span></h4><dl class="dos">' + lines.map(function (l) {
+      return "<div><dt>" + esc(l[0]) + "</dt><dd>" + esc(l[1]) + "</dd></div>"; }).join("") + "</dl>" +
+      (note && note.url ? '<a class="lnk" href="' + esc(note.url) + '" target="_blank" rel="noopener">Read the note in Asset Researcher</a>' : "");
+  }
+
+  root.AnalysisView = { draw: draw, tease: tease, sync: sync, signed: signed, dossier: dossier };
 })(typeof self !== "undefined" ? self : this);

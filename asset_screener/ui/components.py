@@ -510,7 +510,8 @@ def compare_table(columns: list[tuple[str, str]], rows: list[dict]) -> str:
     )
 
 
-def history_table(labels: list[str], rows: list[tuple[str, list[str]]]) -> str:
+def history_table(labels: list[str], rows: list[tuple[str, list[str]]],
+                  corner: str = "Fiscal year") -> str:
     heads = "".join(f'<th scope="col" class="num">{_t(l)}</th>' for l in labels)
     body = "".join(
         f"<tr><td>{_t(name)}</td>"
@@ -520,7 +521,7 @@ def history_table(labels: list[str], rows: list[tuple[str, list[str]]]) -> str:
     )
     return _one_line(
         _WRAP + '<table class="as-table"><thead><tr>'
-        f'<th scope="col">Fiscal year</th>{heads}</tr></thead>'
+        f'<th scope="col">{_t(corner)}</th>{heads}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>"
     )
 
@@ -528,37 +529,43 @@ def history_table(labels: list[str], rows: list[tuple[str, list[str]]]) -> str:
 # -------------------------------------------------------------- portfolio
 
 def holdings_table(panel, reading, places: dict[str, int] | None = None,
-                   ranked: int = 0) -> str:
-    """The holdings, largest first. Each row opens its company.
+                   ranked: int = 0, flags: dict[str, str] | None = None) -> str:
+    """The holdings: longs largest first, then shorts. Each row opens
+    its company.
 
     `places` is each holding's rank among every company the screen
     ranks, and `ranked` how many that is: a score says how good, a
-    place says against whom.
+    place says against whom. `flags` is what reads against a holding,
+    in a few words, by ticker.
     """
     rows = reading.result.by_ticker()
     recipe = reading.result.recipe
     weak = set(reading.weakest)
-    places = places or {}
+    places, flags = places or {}, flags or {}
     body = []
     ordered = sorted(
-        reading.holdings.weights.items(), key=lambda kv: -kv[1]
+        reading.holdings.weights.items(), key=lambda kv: (kv[1] < 0, -abs(kv[1]))
     )
-    top = max((w for _, w in ordered), default=0.0) or 1.0
+    top = max((abs(w) for _, w in ordered), default=0.0) or 1.0
     for ticker, weight in ordered:
         company = panel.company(ticker)
         row = rows.get(ticker)
+        short = weight < 0
         opens = (
             f'<tr data-open="{_t(ticker)}" tabindex="0" role="link" '
             f'aria-label="Open {_t(display_name(company.name))}">'
         )
+        size = f"\u2212{abs(weight):.1%}" if short else f"{weight:.1%}"
         who = (
             f'<td class="tk">{_t(ticker)}</td>'
             f'<td class="who">{_t(display_name(company.name))}'
-            f"<small>{_t(company.sector)}</small></td>"
-            f'<td class="num"><span class="as-cell">{weight:.1%}'
-            f'<span class="as-meter"><i style="width:{weight / top * 100:.0f}%"></i></span>'
+            f"<small>{_t(company.sector)}{' \u00b7 short' if short else ''}</small></td>"
+            f'<td class="num"><span class="as-cell">{size}'
+            f'<span class="as-meter{" short" if short else ""}">'
+            f'<i style="width:{abs(weight) / top * 100:.0f}%"></i></span>'
             "</span></td>"
         )
+        said = flags.get(ticker, "")
         if row is None:
             reason = reading.result.excluded.get(ticker, "Not ranked")
             body.append(
@@ -569,14 +576,15 @@ def holdings_table(panel, reading, places: dict[str, int] | None = None,
             continue
         place = places.get(ticker)
         placed = f"{place:,} of {ranked:,}" if place and ranked else fmt.MISSING
-        flag = "Weakest fifth of the holdings" if ticker in weak else ""
+        if ticker in weak:
+            said = "Weakest fifth of the longs" + (f". {said}" if said else "")
         body.append(
             f'{opens}{who}'
             '<td class="num lead"><span class="as-cell">'
             f"{_t(fmt.score(row.score, recipe.method))}"
             f"{_meter(row.score, recipe.method)}</span></td>"
             f'<td class="num">{_t(placed)}</td>'
-            f'<td class="said">{_t(flag)}</td>'
+            f'<td class="said">{_t(said)}</td>'
             '<td class="go" aria-hidden="true">\u203a</td></tr>'
         )
     return _one_line(
@@ -714,3 +722,13 @@ def data_table(
         + "</tr></thead>"
         f"<tbody>{body}</tbody></table></div>"
     )
+
+
+def links(entries: list[tuple[str, str, str]]) -> str:
+    """(what, when, address): a short list of documents, each a link out."""
+    body = "".join(
+        f'<li><a href="{_t(url)}" target="_blank" rel="noopener">{_t(what)}</a>'
+        f"<span>{_t(when)}</span></li>"
+        for what, when, url in entries
+    )
+    return _one_line(f'<ul class="as-links">{body}</ul>')

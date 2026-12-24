@@ -8,13 +8,15 @@ from asset_screener.ui import charts, fmt, theme
 from asset_screener.ui import components as ui
 
 
-def test_figures_follow_published_research_conventions():
+def test_figures_are_written_one_way():
     assert fmt.value(0.1234, "pct") == "12.3%"
-    assert fmt.value(-0.332, "pct") == "(33.2%)", "negatives in parentheses"
+    assert fmt.value(-0.332, "pct") == "\u221233.2%", "a minus sign, as the Analysis writes it"
+    assert fmt.value(-0.000001, "pct") == "0.00%", "nothing has no sign"
+    assert fmt.value(-0.0002, "pct") == "\u22120.02%", "a few hundredths of a percent is not 0.0%"
     assert fmt.value(18.04, "x") == "18.0x"
     assert fmt.value(4.963e12, "usd") == "$4.96T"
-    assert fmt.value(-3.38e10, "usd") == "($33.8B)"
-    assert fmt.value(7.0, "score") == "7" and fmt.value(-2.52, "score") == "(2.52)"
+    assert fmt.value(-3.38e10, "usd") == "\u2212$33.8B"
+    assert fmt.value(7.0, "score") == "7" and fmt.value(-2.52, "score") == "\u22122.52"
     assert fmt.value(36.5, "days") == "36" or fmt.value(36.5, "days") == "37"
     assert fmt.value(3, "count") == "3"
 
