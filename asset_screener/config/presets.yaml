@@ -27,7 +27,7 @@ presets:
       - {criterion: altman_z, weight: 10}
       - {criterion: piotroski_f, weight: 10}
   - name: Magic formula
-    description: Greenblatt's two ideas - a high earnings yield and a high return on capital, equally weighted. His return on capital is operating profit over working capital and fixed assets; this uses ROIC, which also charges for goodwill and leases.
+    description: Greenblatt's two ideas, equally weighted - a high earnings yield and a high return on capital. For the second this uses ROIC, which also charges for goodwill and leases.
     within_sector: false
     picks:
       - {criterion: ebit_yield, weight: 50}

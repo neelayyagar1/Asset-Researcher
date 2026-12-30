@@ -262,7 +262,8 @@
         who(env, x.t, x.i, '<span class="trk zero" style="--z:' + w(at(0)) + '"><span class="' + (x.gap < 0 ? "ok" : "ask") + '" style="left:' + w(l) + ";width:" + w(h - l) +
           '"></span><em style="left:' + w(at(x.need)) + '"></em><b style="left:' + w(at(x.done)) + '"></b></span>' +
           '<span class="fg two"><span>needs ' + rate(x.need) + "</span><small>did " + rate(x.done) + "</small></span>", "c3"); }).join("");
-    var finding = p.under ? p.under + " of the top " + p.read + " " + plural(p.under, "is", "are") + " priced for less growth than " + plural(p.under, "it has", "they have") + " delivered."
+    var finding = p.under === p.read && p.read > 1 ? "All " + p.read + " of the top names with a reading are priced for less growth than they have delivered."
+      : p.under ? p.under + " of the top " + p.read + " " + plural(p.under, "is", "are") + " priced for less growth than " + plural(p.under, "it has", "they have") + " delivered."
       : "Every one of the top " + p.read + " is priced for more growth than it has delivered.";
     return section("sec-price", "What does the price expect of them?", finding,
       '<div class="legend"><span><i class="o"></i>Growth the price needs</span><span><i></i>Growth delivered</span></div>' + rows,

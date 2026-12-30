@@ -157,6 +157,8 @@ a.as-brand, a.as-brand:hover, a.as-brand:visited { color: var(--ink); text-decor
 .as-eyebrow { font-size: var(--t2); color: var(--ink2); margin-bottom: var(--s1); }
 .as-section { margin-top: var(--s5); padding-top: var(--s5);
   border-top: 1px solid var(--line); }
+.as-section.as-norule { margin-top: 0; border-top: 0; }
+.as-rule { margin-top: var(--s5); border-top: 1px solid var(--line); }
 .as-section p { color: var(--ink2); margin-top: var(--s1) !important; }
 [data-testid="stAppViewContainer"] h3.as-fam { margin: var(--s5) 0 var(--s1); }
 .as-note { font-size: var(--t2); color: var(--ink2); line-height: 1.5;

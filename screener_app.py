@@ -1485,6 +1485,7 @@ def view_company() -> None:
             charts.price_line(closes, f"{ticker} share price"),
             f"Weekly closing price over the past year, with its high and low. "
             f"Prices to {fmt.day(str(META.get('prices_built') or '')[:10]) or 'the last build'}.",
+            wide=True,
         ))
     unusual = []
     above, against = held("profit_above_operations"), held("operating_profit_vs_history")
@@ -1497,6 +1498,22 @@ def view_company() -> None:
         unusual.append(
             f"trailing operating profit is {against:.1f} times its own three-year median"
         )
+    elif against is None and _describes(ticker, "ebit") and (filed_now("ebit") or 0) > 0:
+        # No ratio to a typical year that was a loss: Boeing's return on
+        # capital read 36% on the first profitable twelve months in four
+        # years, with nothing on the page to say so.
+        years = []
+        for back in range(3):
+            try:
+                years.append(PANEL.scope_for(ticker).value("ebit", "fy", back))
+            except FormulaError:
+                years.append(None)
+        losses = sum(1 for y in years if y is not None and y <= 0)
+        if losses >= 2:
+            unusual.append(
+                f"it made an operating profit over the last twelve months and a loss "
+                f"in {losses} of the last three fiscal years"
+            )
     if unusual:
         write(ui.status(
             "warning", "An unusual year",
@@ -1522,6 +1539,7 @@ def view_company() -> None:
     if st.session_state.get("stands_for") != ticker:
         st.session_state["stands_for"] = ticker
         st.session_state["stands_basis"] = bases[1] if own_kind else bases[0]
+    write(ui.rule())
     title, pick = st.columns([3, 1.4], vertical_alignment="bottom")
     with pick:
         basis = st.segmented_control(
@@ -1543,7 +1561,8 @@ def view_company() -> None:
         "Where it stands",
         note=f"The share of {among} it beats, averaged over each group of criteria. "
              "Green is the top third, red the bottom third. A group with fewer than "
-             "two criteria that apply is left blank."), unsafe_allow_html=True)
+             "two criteria that apply is left blank.", rule=False),
+        unsafe_allow_html=True)
     write(ui.families(averages))
 
     placed_rows.sort(key=lambda r: -r[key])

@@ -201,11 +201,18 @@ def standouts(strong: list[tuple[str, float]], weak: list[tuple[str, float]]) ->
     )
 
 
+def rule() -> str:
+    """The line above a section, on its own, the full width of the page."""
+    return '<div class="as-rule"></div>'
+
+
 def head(title: str, note: str = "", level: int = 2, eyebrow: str = "",
-         side: tuple[str, str] | None = None) -> str:
+         side: tuple[str, str] | None = None, rule: bool = True) -> str:
     """A heading and, optionally, one line under it. `level=1` is the
     page's own title. `eyebrow` is the line of facts above a name (a
-    ticker and its sector); `side` is one figure set against the title."""
+    ticker and its sector); `side` is one figure set against the title.
+    `rule=False` leaves off the line above a section, for a heading that
+    shares its row with a control: the caller draws `rule()` across both."""
     tag = "h1" if level == 1 else "h2"
     above = f'<div class="as-eyebrow">{_t(eyebrow)}</div>' if eyebrow else ""
     sub = f"<p>{_t(note)}</p>" if note else ""
@@ -214,6 +221,8 @@ def head(title: str, note: str = "", level: int = 2, eyebrow: str = "",
         if side else ""
     )
     name = "as-head" if level == 1 else "as-head as-section"
+    if not rule:
+        name += " as-norule"
     return _one_line(
         f'<div class="{name}"><div>{above}<{tag}>{_t(title)}</{tag}>{sub}</div>{aside}</div>'
     )
