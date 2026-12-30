@@ -50,7 +50,7 @@ from asset_researcher.llm.claude import ClaudeProvider
 from asset_researcher.sources.edgar.client import EdgarClient
 from asset_researcher.sources.finnhub import FinnhubClient
 from asset_researcher.sources.web import UrlRejected, fetch_user_source
-from asset_researcher.ui import document, markdown, theme
+from asset_researcher.ui import document, door, markdown, theme
 from asset_researcher import reports_store
 from asset_researcher.ui import components as ui
 from asset_researcher.ui import convert, note_index
@@ -251,6 +251,53 @@ def _gate() -> bool:
     return False
 
 
+def _product() -> str:
+    """Which of the site's two products this visit is for, or "" for the
+    front door where a visitor chooses.
+
+    The address says so (`?app=screener`). A link into a report from
+    before there were two products still opens the Researcher: it names
+    a view or a note, and nobody who was sent one should land on a
+    choice instead of the thing they were sent. FRONT_DOOR pins a
+    deployment to one product at its bare address.
+    """
+    asked = st.query_params.get("app") or ""
+    if asked in door.PRODUCTS:
+        return asked
+    if any(key in st.query_params for key in ("view", "sid", "s")):
+        return "researcher"
+    pinned = os.environ.get("FRONT_DOOR", "")
+    return pinned if pinned in door.PRODUCTS else ""
+
+
+def _already_in() -> bool:
+    """True where the visitor is past the gate without being asked now:
+    no passphrase is set, this session gave it, or the address carries
+    the token that proves it was given."""
+    secret = _passphrase()
+    if not secret or st.session_state.get("unlocked"):
+        return True
+    supplied = st.query_params.get("k") or ""
+    if supplied and hmac.compare_digest(
+        supplied.encode("utf-8"), _unlock_token().encode("utf-8")
+    ):
+        st.session_state["unlocked"] = True
+        return True
+    return False
+
+
+PRODUCT = _product()
+if PRODUCT == "screener" and _already_in():
+    # The Screener is its own app (screener_app.py) with its own look. It
+    # is run here, before this file sets the page up as the Researcher,
+    # and nothing below runs for it. A visitor who is not yet in falls
+    # through to the gate and arrives here on the run after.
+    import runpy
+    from pathlib import Path
+
+    runpy.run_path(str(Path(__file__).with_name("screener_app.py")), run_name="screener_app")
+    st.stop()
+
 st.set_page_config(
     page_title="Asset Researcher",
     layout="wide",
@@ -313,6 +360,13 @@ def write(html: str) -> None:
 # screen renders through. Everything below this point is reachable only by
 # a visitor who knows the passphrase.
 if not _gate():
+    st.stop()
+
+if not PRODUCT:
+    # The front door. Each half is a link, so choosing is a page load
+    # with the product in its address: a product can be bookmarked and
+    # sent, and Back from either returns here.
+    write(door.markup(_unlock_token()))
     st.stop()
 
 

@@ -22,6 +22,7 @@ from urllib.parse import parse_qs
 import streamlit as st
 
 from asset_screener import audit
+from asset_screener import bundle
 from asset_screener import gate as gate_module
 from asset_screener import history
 from asset_screener import notes as notes_module
@@ -238,6 +239,11 @@ def _presets() -> list[dict]:
     return yaml.safe_load(PRESETS_PATH.read_text(encoding="utf-8"))["presets"]
 
 
+# A deployment has no store of its own: it opens the one shipped sealed
+# beside the code (asset_screener/bundle.py). Once per start of the host.
+if not DB_PATH.exists():
+    with st.spinner("Unpacking the data\u2026"):
+        bundle.restore(DB_PATH, notes_module._key(st))
 if not DB_PATH.exists():
     write(ui.status(
         "warning", "No data",
@@ -454,6 +460,9 @@ def _company_label(ticker: str) -> str:
 DATA_DAY = fmt.day(str(META.get("facts_built") or "")[:10]) or fmt.day(PANEL.as_of)
 
 
+_SITE_PARAMS = ("app", "k")
+
+
 def _preset_slugs() -> dict[str, int]:
     """slug -> position, for the example screens: the ones a link can name."""
     return {saved.slug_for(p["name"]): i for i, p in enumerate(_presets())}
@@ -540,7 +549,12 @@ def _follow_address() -> None:
             st.session_state["stock"] = arrived["company"]
     want = _address(st.session_state["view"], st.session_state.get("stock"))
     if want != shown:
-        st.query_params.from_dict(want)
+        # The site's own parameters ride along: which of its two products
+        # this is, and the token that reopens the gate after a reload.
+        # Writing the page's address alone dropped both, and the next
+        # reload landed on the passphrase screen.
+        kept = {k: st.query_params[k] for k in _SITE_PARAMS if k in st.query_params}
+        st.query_params.from_dict({**kept, **want})
     st.session_state["address"] = want
 
 
@@ -553,7 +567,12 @@ if VIEW != "Company":
     st.session_state["came_from"] = VIEW
 with st.container(key="topbar"):
     bar = st.columns([1.3, 3.4, 2.6, 1.5, 0.6], vertical_alignment="center")
-    bar[0].markdown(ui.brand(), unsafe_allow_html=True)
+    # Run as one of the site's two products, the name leads back to the
+    # door between them, carrying the token so the gate stays open.
+    _home = ""
+    if st.query_params.get("app"):
+        _home = "?k=" + st.query_params["k"] if st.query_params.get("k") else "?"
+    bar[0].markdown(ui.brand(_home), unsafe_allow_html=True)
     bar[1].segmented_control(
         "Section", NAV, key="nav", label_visibility="collapsed",
         on_change=_nav_changed,

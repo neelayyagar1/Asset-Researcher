@@ -95,7 +95,14 @@ def display_name(name: str) -> str:
 
 # ------------------------------------------------------------------ shell
 
-def brand() -> str:
+def brand(home: str = "") -> str:
+    """The product's name. Inside the two-product site it is also the
+    way back to the front door, where the other product is."""
+    if home:
+        return (
+            f'<a class="as-brand" href="{_t(home)}" target="_self" '
+            'title="Back to the front door: Researcher and Screener">Asset Screener</a>'
+        )
     return '<span class="as-brand">Asset Screener</span>'
 
 

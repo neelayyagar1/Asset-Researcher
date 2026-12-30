@@ -124,6 +124,7 @@ body, [data-testid="stAppViewContainer"] { font-family: var(--ui);
   flex-wrap: nowrap; min-height: 48px; }
 .st-key-topbar [data-testid="stWidgetLabel"] { display: none; }
 .st-key-topbar [role="radiogroup"] { gap: var(--s5); flex-wrap: nowrap; }
+a.as-brand, a.as-brand:hover, a.as-brand:visited { color: var(--ink); text-decoration: none; }
 .as-brand { font-family: var(--display); font-size: var(--t3); font-weight: 600;
   letter-spacing: -.01em; white-space: nowrap; }
 .as-asof { font-size: var(--t1); color: var(--ink2); white-space: nowrap;

@@ -931,3 +931,20 @@ def test_an_address_that_cannot_be_shown_falls_back_to_the_first_page(store_path
     at.query_params = {"view": ["Nowhere"], "company": ["NOPE"]}
     at = at.run()
     assert not at.exception and at.session_state["view"] == "Screens"
+
+
+def test_inside_the_site_the_address_keeps_the_product_and_the_token(store_path):
+    """Run as one of the site's two products, the address carries which
+    one this is and the token that reopens the gate. Writing only the
+    page's own address dropped both, and the next reload asked for the
+    passphrase again."""
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params = {"app": ["screener"], "k": ["a-token"]}
+    at = at.run()
+    at.session_state["goto"] = ("Company", "GROW")
+    at = at.run()
+    assert not at.exception
+    assert at.query_params == {
+        "app": ["screener"], "k": ["a-token"], "view": ["Company"], "company": ["GROW"]}
+    assert 'href="?k=a-token"' in " ".join(str(m.value) for m in at.markdown), \
+        "the name in the bar leads back to the door"

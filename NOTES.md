@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1355 tests, no network, about two minutes. Every fix below was
+1367 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -869,9 +869,8 @@ something different.
 
 It lives in this repository as its own package (`asset_screener/`) and
 its own app (`screener_app.py`), on Asset Researcher's SEC engine, with
-its own look. It is on the branch `asset-screener`, which is pushed to
-GitHub. It is **not** merged: `main` deploys the live site the PM has
-the link to.
+its own look. Since 30 December 2026 it ships inside the live site: see
+"One site, two products" below.
 
 ## What it is, in one paragraph
 
@@ -1067,6 +1066,37 @@ Research behind the choice of sections: FactSet Alpha Testing and
 Portfolio123 (quantile returns, rank correlation), AQR's "Quality Minus
 Junk" (the price of quality), Mauboussin (expectations in the price),
 Sloan and Beneish (accruals), Cohen, Malloy and Pomorski (insiders).
+
+## One site, two products (30 December 2026)
+
+The Screener had nowhere to run online, so it now ships inside the
+Researcher's site. One link, one passphrase.
+
+- **The front door.** After the passphrase the screen is split in two:
+  Asset Researcher on the left, Asset Screener on the right. Each half
+  is one link with a blurred picture of the product behind it, and it
+  reacts when the pointer is over it. On a phone the halves stack.
+  (`asset_researcher/ui/door/`.)
+- **Each product has an address**: `?app=researcher` and
+  `?app=screener`. A link sent before there were two products, into a
+  report, still opens the Researcher. The Screener's name in its top
+  bar leads back to the door; from the Researcher, use the browser's
+  Back.
+- **How it is wired.** `app.py` is still the file the host runs. Before
+  it sets the page up as the Researcher it checks which product the
+  address names, and for the Screener it runs `screener_app.py` and
+  stops. Nothing else about either product changed.
+- **The data.** The Screener's store is 170 MB and is built from four
+  providers over two hours, which the host cannot do. It travels in the
+  repository sealed under `SAMPLES_KEY`, the same way the research
+  notes do (`asset_screener/sealed/screener.enc`, 48 MB), with the
+  year-ago and quarterly panels beside it. A reader of the public
+  repository sees a blob. The host opens it on its first visit after a
+  restart. After a data refresh, run
+  `python scripts/pack-screener-data.py` and commit the file. Each
+  commit of it adds 48 MB to the repository's history for good.
+- **Not decided.** The gate still says "Asset Researcher". A name for
+  the site as a whole is yours to choose.
 
 ## The user panel (24 December 2026)
 
@@ -1589,7 +1619,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 482 tests on the screen, no network, in the main suite. The
+- 483 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
