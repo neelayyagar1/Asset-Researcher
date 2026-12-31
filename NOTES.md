@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1410 tests, no network, about two minutes. Every fix below was
+1414 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1313,6 +1313,39 @@ run is several hours, and it resumes where it stopped.
 forward PEG, which is what most people mean by PEG; that is licensed
 data. Each company's own filing, for the lines under its own tags.
 
+## Slow in Safari (31 December 2026)
+
+You said the whole thing was slow in Safari. Measured in Safari's
+engine (WebKit 18) beside Chrome, on the same pages: page loads and
+navigation were within a fifth of each other. The screen itself was not.
+
+| One step of | Chrome before | Safari before | Chrome now | Safari now |
+|---|---|---|---|---|
+| a weight slider | 0.56s | 1.11s | 0.07s | 0.11s |
+| sorting a column | 0.47s | 0.94s | 0.04s | 0.09s |
+| switching tab | 0.18s | 0.48s | 0.06s | 0.12s |
+
+Three causes, in the order they cost.
+
+- *Every row was redrawn every time.* A slider step, a letter in the
+  search box or a sort rebuilt all 360 rows and laid the whole table
+  out. Now the rows in the window are drawn at once and the rest a
+  moment after the list stops changing.
+- *The Analysis tab was rebuilt behind the table* on every step, a fifth
+  of a second each. Now it is built when it is on screen or when the
+  company panel is open, and otherwise a quarter of a second after the
+  last change.
+- *Four pinned columns in every row.* This is the part that was
+  Safari's alone: it paints a pinned cell at about three times the cost
+  of a plain one. They are pinned now only while the table is slid
+  sideways, which is the only time there is anything to pin them
+  against.
+
+Measured in WebKit, which is Safari's engine and not Safari itself; the
+test browser is Playwright's build of it. A slider dragged on the
+Analysis tab still takes about 0.2s a step in both browsers: that is
+the analysis being recomputed, which is what is on screen.
+
 ## Deploys (30 December 2026)
 
 A push used to leave the live site half-updated: the entry file new,
@@ -1847,7 +1880,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 519 tests on the screen, no network, in the main suite. The
+- 523 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

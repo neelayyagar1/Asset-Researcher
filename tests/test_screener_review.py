@@ -484,7 +484,8 @@ def test_the_table_sorts_keeps_its_names_and_finds_a_company():
     # "why can a screener not sort?"
     assert 'data-sort="' in script and "function sortOn(" in script and "function display(" in script
     # scrolled right, the rows were anonymous numbers
-    assert "#rank .rk, #rank .dl, #rank .st, #rank .nm { position: sticky;" in sheet
+    assert "#rank.slid td.rk, #rank.slid td.dl, #rank.slid td.st, #rank.slid td.nm { position: sticky;" in sheet
+    assert "#rank th.rk, #rank th.dl, #rank th.st, #rank th.nm," in sheet
     assert 'id="find"' in page and 'id="cols"' in page and 'id="copy"' in page
     # the company panel lies over the table instead of pushing every column out
     assert "@media (min-width: 1500px) {\n  .main.open .scroll { margin-right: 400px;" in sheet

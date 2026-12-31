@@ -243,7 +243,13 @@ td { height: 36px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); w
 /* Rank, change, star and company stay put while the criteria scroll
    under them: a row of figures with no name beside it is not a row. Each
    has a fixed width so the next knows where to stand. */
-#rank .rk, #rank .dl, #rank .st, #rank .nm { position: sticky; z-index: 1; background: var(--bg); }
+/* Pinned only once the table has been slid sideways. Safari lays out
+   and paints a pinned cell at about three times the cost of a plain one,
+   and with four in every row that was most of the time it took to
+   redraw the table; at rest, and in a window wide enough to show every
+   column, there is nothing to pin them against. */
+#rank th.rk, #rank th.dl, #rank th.st, #rank th.nm,
+#rank.slid td.rk, #rank.slid td.dl, #rank.slid td.st, #rank.slid td.nm { position: sticky; z-index: 1; background: var(--bg); }
 #rank th.rk, #rank th.dl, #rank th.st, #rank th.nm { z-index: 3; }
 #rank .rk { left: 0; width: 44px; min-width: 44px; max-width: 44px; }
 #rank .dl { left: 44px; width: 38px; min-width: 38px; max-width: 38px; }

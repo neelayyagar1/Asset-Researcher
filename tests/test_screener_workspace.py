@@ -263,3 +263,48 @@ def test_the_criterion_list_names_criteria_and_nothing_else():
     source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
     start = source.index('menu.innerHTML')
     assert "companies" not in source[start:start + 700]
+
+
+# ------------------------------------------------- a redraw is of what shows
+
+def test_a_slider_step_does_not_rebuild_the_analysis_tab_behind_the_table():
+    """Measured in Safari's engine: each step of a weight slider took 1.1
+    seconds, 0.6 in Chrome. A fifth of a second of it was the Analysis
+    tab being rebuilt while the ranking was on screen."""
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    update = source[source.index("  function update(instant) {"):source.index("  function analyse() {")]
+    assert "Analysis.build" not in update
+    assert 'if (tab === "an" || (sel && panelMode === "company")) analyse(); else anTimer = setTimeout(analyse, 250);' in update
+    # and nothing reads it stale: the tab, the side panel and the export ask first
+    assert 'if (name === "an") analyse();' in source
+    panel = source[source.index("  function drawPanel() {"):]
+    assert panel.index("analyse();") < panel.index("AnalysisView.dossier")
+    export = source[source.index('$("#csv").addEventListener'):]
+    assert export.index("analyse();") < export.index("an.past")
+
+
+def test_the_table_draws_the_rows_in_the_window_first_and_the_rest_at_rest():
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    draw = source[source.index("  function drawTab(instant, dirty) {"):source.index("  function listButton(")]
+    assert "if (k < now) frag.appendChild(rowEl(r, dirty));" in draw
+    assert "rowTimer = setTimeout(fillRows, 140)" in draw
+    # a new draw drops the old one's unfinished rows before it starts
+    assert draw.index("later = null;") < draw.index("shown = display(rows)")
+    # going to a row by keyboard or search cannot wait for it to be drawn
+    select = source[source.index("  function select(t, scroll) {"):source.index("  function openList()")]
+    assert select.index("finishRows();") < select.index("scrollIntoView")
+
+
+def test_a_dragged_slider_ranks_once_a_frame():
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    assert "if (!dragFrame) dragFrame = requestAnimationFrame(function () { dragFrame = 0; update(); });" in source
+
+
+def test_the_first_columns_are_pinned_only_while_the_table_is_slid_sideways():
+    """Four pinned cells a row were most of what Safari spent redrawing
+    the table: 158ms a frame with them, 63ms without."""
+    styles = (workspace.FOLDER / "workspace.css").read_text(encoding="utf-8")
+    assert "#rank.slid td.rk, #rank.slid td.dl, #rank.slid td.st, #rank.slid td.nm { position: sticky;" in styles
+    assert "#rank .rk, #rank .dl, #rank .st, #rank .nm { position: sticky" not in styles
+    source = (workspace.FOLDER / "workspace.js").read_text(encoding="utf-8")
+    assert '$("#rank").classList.toggle("slid", $("#scroll").scrollLeft > 2)' in source

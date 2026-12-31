@@ -1,5 +1,5 @@
 # Rebuild marker. Streamlit Cloud rebuilds the app from nothing when this
-# file changes; change the date to force it. Last: 2026-12-31.
+# file changes; change the date to force it. Last: 2026-12-31, Safari.
 # Pinned deliberately — minimal surface, reproducible builds.
 PyYAML==6.0.3
 anthropic==0.120.2

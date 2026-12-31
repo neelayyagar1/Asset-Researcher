@@ -32,6 +32,7 @@
   var D = null, ctx = null, version = null, token = null, seq = 0, floor = 0;
   var S = null, base = null, baseline = {}, res = null, sel = null, tab = "rank";
   var trs = {}, SECTORS = [], screens = [], custom = [], lastFlash = null, syncTimer = null;
+  var ROW = 36, later = null, rowTimer = 0, rowFrame = 0, anTimer = 0, anStale = false, dragFrame = 0;
   var segs = {}, an = null, sortBy = null, find = "", shown = [], panelMode = "company", why = "", only = false;
   var list = readList();
 
@@ -424,17 +425,47 @@
       "</b>, each compared with <b>" + (S.within_sector ? "its own sector" : "everyone") + "</b> and combined by <b>" +
       (S.combine === "average" ? "weighted average" : S.combine === "geometric" ? "geometric mean" : "weakest criterion") + "</b>." +
       (S.side === "short" ? " A short screen: <b>the most suspect come first</b>." : "");
-    an = Analysis.build(ctx, S, res);
-    var line = AnalysisView.tease(an);
-    $("#tease").hidden = !line || tab === "an"; $("#tease").textContent = line; $("#tease").title = line;
-    $("#tab-an").disabled = !an;
-    if (!an && tab === "an") tab = "rank";
+    /* The Analysis tab is a fifth of a second of arithmetic. It was
+       done on every step of a slider, behind a table that was not
+       showing it. Now: at once when it is the tab on screen, and
+       otherwise when the hand has stopped. */
+    clearTimeout(anTimer); anStale = true;
+    if (tab === "an" || (sel && panelMode === "company")) analyse(); else anTimer = setTimeout(analyse, 250);
     $("#tab-rank span").textContent = res.error ? "" : group(rows.length);
     $("#tab-out span").textContent = res.error ? "" : group(out);
     drawTab(instant, dirty);
     if (sel && panelMode === "company") drawPanel();
   }
+  function analyse() {
+    clearTimeout(anTimer); if (!anStale) return; anStale = false;
+    an = Analysis.build(ctx, S, res);
+    var line = AnalysisView.tease(an);
+    $("#tease").hidden = !line || tab === "an"; $("#tease").textContent = line; $("#tease").title = line;
+    $("#tab-an").disabled = !an;
+    if (!an && tab === "an") { tab = "rank"; drawTab(true, !same(S, base)); }
+  }
+  /* Rows below the window are drawn once the list has stopped changing.
+     Laying out every row of a 360-row table took a quarter of a second,
+     and Safari twice that, on each step of a slider, each letter typed
+     in the search and each sort; the eye is on the forty at the top. */
+  function fillRows() {
+    var todo = later; if (!todo) return;
+    var frag = document.createDocumentFragment();
+    todo.rows.splice(0, 120).forEach(function (r) { frag.appendChild(rowEl(r, todo.dirty)); });
+    $("#tbody").appendChild(frag);
+    if (todo.rows.length) rowFrame = requestAnimationFrame(fillRows); else later = null;
+  }
+  function finishRows() {
+    clearTimeout(rowTimer); cancelAnimationFrame(rowFrame);
+    while (later) fillRows();
+    cancelAnimationFrame(rowFrame);
+  }
+  function rowEl(r, dirty) {
+    var tr = trs[r.t]; if (!tr) { tr = document.createElement("tr"); tr.dataset.t = r.t; trs[r.t] = tr; }
+    tr.innerHTML = rowHtml(r, dirty); tr.className = r.t === sel ? "sel" : ""; return tr;
+  }
   function drawTab(instant, dirty) {
+    clearTimeout(rowTimer); cancelAnimationFrame(rowFrame); later = null;
     var rows = res.rows || [];
     $("#tab-rank").setAttribute("aria-selected", tab === "rank"); $("#tab-out").setAttribute("aria-selected", tab === "out");
     $("#tab-an").setAttribute("aria-selected", tab === "an"); $("#tease").hidden = tab === "an" || !an;
@@ -463,16 +494,16 @@
     var still = instant || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!still) for (var t in trs) if (trs[t].isConnected) first[t] = trs[t].getBoundingClientRect().top;
     var frag = document.createDocumentFragment(), keep = {};
-    shown.forEach(function (r) {
-      var tr = trs[r.t]; if (!tr) { tr = document.createElement("tr"); tr.dataset.t = r.t; trs[r.t] = tr; }
-      tr.innerHTML = rowHtml(r, dirty); tr.className = r.t === sel ? "sel" : ""; frag.appendChild(tr); keep[r.t] = 1; });
+    var sc = $("#scroll"), now = Math.max(40, Math.ceil((sc.scrollTop + sc.clientHeight) / ROW) + 12);
+    shown.forEach(function (r, k) { keep[r.t] = 1; if (k < now) frag.appendChild(rowEl(r, dirty)); });
+    if (shown.length > now) { later = { rows: shown.slice(now), dirty: dirty }; rowTimer = setTimeout(fillRows, 140); }
     if (!shown.length) { var none2 = document.createElement("tr"); none2.innerHTML = '<td class="none" colspan="99">' +
       (only && !find.trim() ? "None of the companies on your shortlist is ranked on this screen." : "No company in the list matches \u201c" + esc(find.trim()) + "\u201d.") + "</td>"; frag.appendChild(none2); }
     body.replaceChildren(frag);
     for (var k in trs) if (!keep[k]) delete trs[k];
     if (still) return;
     var vh = window.innerHeight;
-    shown.forEach(function (r) {
+    shown.slice(0, now).forEach(function (r) {
       var a = first[r.t]; if (a == null) return; var tr = trs[r.t], b = tr.getBoundingClientRect().top;
       if (Math.abs(a - b) > 0.5 && ((b < vh + 200 && b > -200) || (a < vh + 200 && a > -200)))
         tr.animate([{ transform: "translateY(" + (a - b) + "px)" }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.22,1,.36,1)" }); });
@@ -483,6 +514,7 @@
   }
   function drawPanel() {
     panelMode = "company";
+    analyse();
     var el = $("#panel"), r = (res.rows || []).filter(function (x) { return x.t === sel; })[0];
     var company = D.companies.filter(function (c) { return c.t === sel; })[0];
     var open = '<button class="btn go" data-open="' + esc(sel) + '">Open full profile</button>';
@@ -534,7 +566,7 @@
     sel = t; for (var k in trs) trs[k].className = k === t ? "sel" : "";
     [].forEach.call(document.querySelectorAll("#obody tr"), function (tr) { tr.className = tr.dataset.t === t ? "sel" : ""; });
     $("#main").classList.toggle("open", !!t); $("#panel").classList.toggle("open", !!t);
-    if (t) { drawPanel(); if (scroll && trs[t]) trs[t].scrollIntoView({ block: "nearest" }); }
+    if (t) { drawPanel(); if (scroll) { finishRows(); if (trs[t]) trs[t].scrollIntoView({ block: "nearest" }); } }
     if (!t) why = "";
     if (tab === "an") drawAnalysis();
   }
@@ -542,7 +574,7 @@
   function drawAnalysis() {
     AnalysisView.draw($("#an"), an, { D: D, S: S, res: res, sel: sel, pos: pos, scoreText: scoreText, fmt: fmt });
   }
-  function show(name) { tab = name; drawTab(true, !same(S, base)); $("#scroll").scrollTop = 0; }
+  function show(name) { tab = name; if (name === "an") analyse(); drawTab(true, !same(S, base)); $("#scroll").scrollTop = 0; }
   function highlight(id) {
     [].forEach.call(document.querySelectorAll(".hl,.hlc"), function (e) { e.classList.remove("hl", "hlc"); });
     if (!id) return;
@@ -562,7 +594,10 @@
     var box = e.target.closest(".crit"), num = box.querySelector("[type=number]"), rng = box.querySelector("[type=range]");
     if (e.target !== num || raw !== w) num.value = w;
     rng.value = w; rng.style.setProperty("--p", w + "%");
-    update(); changed();
+    /* A dragged slider reports faster than the screen redraws. One
+       ranking a frame, of the weights as they stand at that frame. */
+    if (!dragFrame) dragFrame = requestAnimationFrame(function () { dragFrame = 0; update(); });
+    changed();
   });
   $("#crits").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return; var k = +b.dataset.k;
@@ -802,6 +837,7 @@
     var head = ["rank", "ticker", "company", "sector", "score", "coverage", "equal_weight_rank"];
     picks.forEach(function (x) { var l = crit(x.p.criterion).label; head.push(l); if (x.p.weight > 0) head.push(l + " (standing)"); });
     more.forEach(function (id) { head.push(crit(id).label); });
+    analyse();
     var then = D.then && an && an.past && an.past.ok ? an.past : null;
     if (then) head.push("rank on " + then.as_of, "price change since");
     var rows = tab === "rank" && shown.length ? shown : res.rows;
