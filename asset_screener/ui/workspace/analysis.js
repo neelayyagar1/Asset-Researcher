@@ -206,7 +206,11 @@
     res.rows.forEach(function (r) {
       if (before[r.t] == null) return;
       moved.push({ t: r.t, i: r.i, rank: r.rank, was: before[r.t], d: before[r.t] - r.rank, ret: then.ret[r.i],
-        lag: then.ret[r.i] != null && then.ret[r.i] < out.all.median });
+        /* The price has not followed the filings. On a screen for
+           buying that is a name that did less than the typical company;
+           on a short screen, where climbing means looking worse, it is
+           one that did no worse. */
+        lag: then.ret[r.i] != null && (out.short ? then.ret[r.i] >= out.all.median : then.ret[r.i] < out.all.median) });
     });
     /* The headline counts the top N, so the lists are the top N: who is
        in it now and was not, who was in it and is not. */
@@ -218,7 +222,9 @@
     out.stayed = stayed; out.top = N; out.edge = edge;
     /* Climbed into the top quarter while the price did less than the
        typical company's: the filings moved and the market has not. */
-    var quiet = moved.filter(function (m) { return m.rank <= edge && m.d > 0 && m.lag; })
+    /* Into it: a name that was already inside and rose further has not
+       climbed in, and used to be counted as if it had. */
+    var quiet = moved.filter(function (m) { return m.rank <= edge && m.was > edge && m.lag; })
       .sort(function (a, b) { return b.d - a.d || a.rank - b.rank; });
     out.quiet = quiet.length; out.quietNames = quiet.slice(0, 10);
     return out;

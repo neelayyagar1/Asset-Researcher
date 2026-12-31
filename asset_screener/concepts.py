@@ -41,6 +41,11 @@ class Concept:
     # is no reason to pass over a fallback that states the whole.
     parts: tuple[str, ...] = ()
 
+    # The tag that states the whole of the line for every class of
+    # holder. A tag ahead of it that comes to under half of it is read
+    # as one class's share, and the whole is used (fundamentals._pick_main).
+    whole: str = ""
+
     @property
     def stored_tags(self) -> tuple[str, ...]:
         """Every tag the item can be read from, alone or as part of a sum."""
@@ -79,6 +84,7 @@ def load_concepts() -> dict[str, Concept]:
             sums=sums,
             fallbacks=tuple(spec.get("fallbacks", ())),
             parts=tuple(spec.get("parts", ())),
+            whole=str(spec.get("whole", "")),
             magnitude=bool(spec.get("magnitude", False)),
         )
     return out

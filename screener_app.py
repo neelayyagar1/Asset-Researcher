@@ -241,7 +241,7 @@ def _presets() -> list[dict]:
 
 # A deployment has no store of its own: it opens the one shipped sealed
 # beside the code (asset_screener/bundle.py). Once per start of the host.
-if not DB_PATH.exists():
+if bundle.stale(DB_PATH):
     with st.spinner("Unpacking the data\u2026"):
         bundle.restore(DB_PATH, notes_module._key(st))
 if not DB_PATH.exists():
@@ -1475,8 +1475,10 @@ def view_company() -> None:
          if filed_now("ebit") is not None and _describes(ticker, "ebit") else ""),
         ("Diluted EPS, trailing",
          (f"${filed_now('eps_diluted'):,.2f}".replace("$-", "\u2212$") if filed_now("eps_diluted") is not None else fmt.MISSING),
-         f"P/E {fmt.value(held('pe'), 'x')}"
-         if held("pe") is not None and filed_now("eps_diluted") is not None else ""),
+         # Shown even where no trailing EPS could be built (Freeport files
+         # no annual EPS tag): the multiple is market value over profit
+         # and does not need the per-share figure.
+         f"P/E {fmt.value(held('pe'), 'x')}" if held("pe") is not None else ""),
     ]))
     write(ui.stats([
         ("Industry", industry or company.sector,

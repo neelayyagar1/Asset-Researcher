@@ -113,24 +113,34 @@
     g += '<rect class="band" x="' + edge.toFixed(1) + '" y="' + T + '" width="' + (L + iw - edge).toFixed(1) + '" height="' + ih + '"/>';
     var dots = "", names = "", tops = p.points.filter(function (q) { return q.top; }).slice().sort(function (x, y) { return y.ret - x.ret; });
     var named = {}; tops.slice(0, 2).concat(tops.slice(-2)).forEach(function (q) { named[q.t] = 1; });
-    var taken = [];
+    var taken = [], at = p.points.map(function (q) { return [X(q.rank), Y(q.ret), q.t]; });
     p.points.forEach(function (q) {
       var sel = q.t === env.sel, c = env.D.companies[q.i], out = q.ret > hi || q.ret < lo;
       dots += '<circle class="' + (sel ? "s" : q.top ? "t" : "") + (out ? " out" : "") + '" data-t="' + esc(q.t) + '" data-tip="' + esc(q.t + " \u00b7 " + (c ? c.n : "")) +
         '" data-tip2="Ranked ' + q.rank + " of " + p.ranked + " a year ago, " + signed(q.ret) + ' since" r="' + (sel ? 5 : q.top ? 3.5 : 2.5) +
         '" style="transform:translate(' + X(q.rank).toFixed(1) + "px," + Y(q.ret).toFixed(1) + 'px)"/>';
       /* A name is not printed over another one. */
-      var flip = X(q.rank) > L + iw - 48;
-      /* Above the dot, or below it where above would leave the frame. */
-      var up = Y(q.ret) - 6 > T + 10;
-      /* The room the name itself takes, not the dot it belongs to: two
-         dots well apart can still print their names over each other
-         when one name runs left and the other right. */
-      var wide = q.t.length * 7.5 + 6, x0 = flip ? X(q.rank) - 7 - wide : X(q.rank) + 7, y0 = Y(q.ret) + (up ? -6 : 14);
-      var crowded = taken.some(function (b) { return x0 < b[1] && b[0] < x0 + wide && Math.abs(b[2] - y0) < 13; });
-      if (sel || (named[q.t] && !crowded)) {
-        taken.push([x0, x0 + wide, y0]);
-        names += '<text class="nm' + (sel ? " s" : "") + '" x="' + (X(q.rank) + (flip ? -7 : 7)).toFixed(1) + '" y="' + (Y(q.ret) + (up ? -6 : 14)).toFixed(1) + '" text-anchor="' + (flip ? "end" : "start") + '">' + esc(q.t) + "</text>";
+      if (!(sel || named[q.t])) return;
+      /* Where the name goes: above and to the right of its dot unless
+         that leaves the frame, prints over another name, or sits on a
+         dot that is not its own. Four places are tried in turn. */
+      var px = X(q.rank), py = Y(q.ret), wide = q.t.length * 7.5 + 6;
+      var places = [[1, -1], [1, 1], [-1, -1], [-1, 1]], put = null, soft = null;
+      for (var k = 0; k < places.length && !put; k++) {
+        var x0 = places[k][0] > 0 ? px + 7 : px - 7 - wide, y0 = py + (places[k][1] < 0 ? -6 : 14);
+        if (x0 < L || x0 + wide > L + iw + 2 || y0 - 10 < T || y0 > T + ih) continue;
+        var onName = taken.some(function (b) { return x0 < b[1] && b[0] < x0 + wide && Math.abs(b[2] - y0) < 13; });
+        var onDot = at.some(function (d) { return d[2] !== q.t && d[0] > x0 - 4 && d[0] < x0 + wide + 4 && d[1] > y0 - 13 && d[1] < y0 + 4; });
+        if (!onName && !onDot) put = [x0, y0, places[k][0]];
+        else if (!onName && !soft) soft = [x0, y0, places[k][0]];
+      }
+      /* In a crowd no place is clear of every dot; clear of the other
+         names is then enough. */
+      if (!put) put = soft;
+      if (!put && sel) put = [px + 7, py - 6 > T + 10 ? py - 6 : py + 14, 1];
+      if (put) {
+        taken.push([put[0], put[0] + wide, put[1]]);
+        names += '<text class="nm' + (sel ? " s" : "") + '" x="' + (put[2] > 0 ? put[0] : put[0] + wide).toFixed(1) + '" y="' + put[1].toFixed(1) + '" text-anchor="' + (put[2] > 0 ? "start" : "end") + '">' + esc(q.t) + "</text>";
       }
     });
     g += dots + names + '<text class="ax" x="' + L + '" y="' + (H - 6) + '">\u2190 ranked lower a year ago</text>' +
@@ -177,10 +187,11 @@
     var best = p.inside.sectors[0], worst = p.inside.sectors[p.inside.sectors.length - 1];
     var cap = "The screen was run on what had been filed by " + day(p.as_of) + ", at that day\u2019s prices, and each company\u2019s price followed to " + day(p.end) +
       ". " + p.n + " companies. Figures are the typical (median) name, so one stock cannot carry a quarter; the average is beside each. Each dot is one company: further right was ranked higher, higher up has gained more, the shaded band is the top quarter and the dashed line is the typical company. Dots past the frame are drawn on its edge. " +
+      (crit ? "A criterion\u2019s figure is how well its standing, read the way this screen reads it, went with returns: plus means the names it favoured did better. " : "") +
       "<b>One year is one draw, not proof.</b> These figures move as you move the weights, and weights chosen to make them look good have been fitted to one year. The range beside each gap is where it falls 19 times in 20 when the same companies are drawn again at random, and a range that includes zero means the gap could be chance. " +
       (best && worst && best !== worst ? "Sectors moved far apart over the year (" + esc(best.s) + " " + signed(best.mean) + ", " + esc(worst.s) + " " + signed(worst.mean) + "), which is why the gap is also given within sectors. " : "") +
       "The companies are today\u2019s list: one bought or dropped during the year is not here to count against the screen, and one added because it rose is. " +
-      (env.D.then.paid ? "The return is the price change plus the dividends per share filed for the trailing twelve months (" + env.D.then.paid + " companies paid one); the quarterly table is price change alone." : "Price change only; dividends are left out.") +
+      (env.D.then.paid ? "The return is the price change plus the dividends per share filed for the trailing twelve months (" + env.D.then.paid + " of all " + env.D.companies.length + " companies paid one); the quarterly table is price change alone." : "Price change only; dividends are left out.") +
       (short ? " This is a short screen, so it has worked where its most suspect quarter did worse than the list." : "") +
       (p.missing.length ? " There was no figure a year ago for " + p.missing.map(function (m) { return esc(m.label); }).join(", ") + ", so the screen was run without " + plural(p.missing.length, "it", "them") + "." : "");
     return section("sec-past", "Has it worked?", finding, '<div class="split"><div>' + bars + facts + "</div>" + scatter(p, env) + '</div><div class="split even">' + (crit || "<div></div>") + (quarterly || "<div></div>") + "</div>", cap, true);
@@ -194,15 +205,15 @@
         '<span class="fg' + (m.lag && kind === "up" ? " lag" : "") + '">' + signed(m.ret) + (m.lag && kind === "up" ? "<small>price has not followed</small>" : "") + "</span>", "c3"); };
     var list = function (title, items, kind, none) {
       var shown = items.slice(0, 8);
-      return '<div><h4><span>' + title + "</span><span>Rank then, now \u00b7 price since</span></h4>" + (shown.length ? shown.map(function (m) { return row(m, kind); }).join("") +
+      return '<div><h4><span>' + title + "</span><span>Rank then, now \u00b7 return since</span></h4>" + (shown.length ? shown.map(function (m) { return row(m, kind); }).join("") +
         (items.length > shown.length ? '<p class="more">and ' + (items.length - shown.length) + " more</p>" : "") : "<p>" + none + "</p>") + "</div>"; };
-    var quiet = p.quietNames && p.quietNames.length ? '<div class="an-sub"><span class="label">Climbed into the top quarter, and the price has not followed</span><p class="lede"><b>' + p.quiet + "</b> " +
-      plural(p.quiet, "company has", "companies have") + " climbed into the top " + p.edge + " while gaining less than the typical company (" + signed(p.all.median) + "). The filings moved and the price did not.</p>" +
+    var quiet = p.quietNames && p.quietNames.length ? '<div class="an-sub"><span class="label">Climbed into the ' + (a.short ? "most suspect" : "top") + ' quarter, and the price has not followed</span><p class="lede"><b>' + p.quiet + "</b> " +
+      plural(p.quiet, "company has", "companies have") + " climbed into the " + (a.short ? "most suspect " : "top ") + p.edge + " from outside it while " + (a.short ? "doing no worse than" : "gaining less than") + " the typical company (" + signed(p.all.median) + "). The filings moved and the price did not.</p>" +
       '<div class="grid2" style="--n:' + Math.ceil(p.quietNames.length / 2) + '">' + p.quietNames.map(function (m) { return row(m, "up"); }).join("") + "</div></div>" : "";
     return section("sec-move", "Who has moved on it?",
       fresh ? fresh + " of today\u2019s top " + p.top + " " + plural(fresh, "was", "were") + " not there a year ago." : "Today\u2019s top " + p.top + " were all there a year ago.",
       '<div class="mv">' + list("New to the top " + p.top, p.up, "up", "Nobody is new to it.") + list("Fell out of the top " + p.top, p.down, "dn", "Nobody has fallen out of it.") + "</div>" + quiet,
-      "The same screen run on the two dates. A company climbs when its own figures improve against everyone else\u2019s. A company with no rank a year ago is not listed.", true);
+      "The same screen run on the two dates. A company climbs when its own figures " + (a.short ? "worsen" : "improve") + " against everyone else\u2019s. A company with no rank on either date is not listed. The return is the one the test above uses: price change plus dividends.", true);
   }
 
   // ------------------------------------------------------------- overlap
@@ -301,8 +312,9 @@
         return '<span class="chip2" title="' + esc(name(env, f.id)) + '">' + (f.kind === "accounts" ? "" : "<i>" + KIND[f.kind] + "</i>") + esc(flagText(env, f)) + "</span>"; }).join("") + "</span>", "c2 tall"); };
     var block = function (title, items, positioned, none) {
       return '<div><h4><span>' + title + "</span><span>" + items.length + " of " + g.n + "</span></h4>" + (items.length ? items.map(function (x) { return row(x, positioned); }).join("") : "<p>" + none + "</p>") + "</div>"; };
+    var both = g.positioned.filter(function (x) { return g.accounts.some(function (y) { return y.t === x.t; }); }).length;
     var finding = g.names.length ? g.positioned.length + " of the top " + g.n + " " + plural(g.positioned.length, "has", "have") + " someone positioned against " + plural(g.positioned.length, "it", "them") + ", and " +
-        g.accounts.length + " " + plural(g.accounts.length, "has", "have") + " a mark on the accounts."
+        g.accounts.length + " " + plural(g.accounts.length, "has", "have") + " a mark on the accounts" + (both ? " (" + both + " " + plural(both, "has", "have") + " both)." : ".")
       : g.partly ? "None of the top " + g.n + " is flagged, though " + g.partly + " could not be read on every test." : "None of the top " + g.n + " is flagged on any test.";
     var extra = "";
     if (g.buying.length) extra += '<div class="an-sub"><span class="label">Top names their own insiders are buying</span>' + g.buying.map(function (x) {
@@ -422,7 +434,7 @@
     var p = a.past;
     if (p && p.ok && p.was[t] != null) {
       var ret = env.D.then.ret[r.i];
-      lines.push(["A year ago", "Ranked " + p.was[t] + " then, " + r.rank + " now" + (ret == null ? "." : ". The price has moved " + signed(ret) + " since, against " + signed(p.all.median) + " for the typical company.")]);
+      lines.push(["A year ago", "Ranked " + p.was[t] + " then, " + r.rank + " now" + (ret == null ? "." : ". It has returned " + signed(ret) + " since, against " + signed(p.all.median) + " for the typical company.")]);
     }
     var rb = a.robust && !a.robust.fixed ? first(a.robust.names) || first(a.robust.knocking) : null;
     if (rb) lines.push(["Weights", "In the top " + a.robust.n + " in " + share(rb.stay) + " of " + a.robust.runs + " reweightings" + (rb.lean ? ". Leans most on " + rb.lean.label + "." : ".")]);

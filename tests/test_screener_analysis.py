@@ -273,14 +273,27 @@ def test_who_has_moved_is_rank_then_against_rank_now(world):
         )
         assert [(m["d"], m["was"]) for m in past["down"]] == gone
         typical = statistics.median([returns[r.ticker] for r in old.rows if r.ticker in returns])
+        # The price "has not followed" a name that rose up the list. On a
+        # screen for buying that is one that did less than the typical
+        # company; on a short screen, where rising means looking worse,
+        # it is one that did no worse.
+        short = getattr(recipe, "side", "long") == "short"
+
+        def lagged(ticker: str) -> bool:
+            if ticker not in returns:
+                return False
+            return returns[ticker] >= typical if short else returns[ticker] < typical
+
         for m in past["up"]:
             assert close(m["ret"], returns.get(m["t"]))
-            assert m["lag"] == (m["t"] in returns and returns[m["t"]] < typical)
+            assert m["lag"] == lagged(m["t"])
         edge = max(top, len(result.rows) // 4)
+        # INTO the top quarter: from outside it. A name already inside
+        # that rose further used to be counted as having climbed in.
         quiet = [
             r.ticker for r in result.rows
-            if r.ticker in before and r.rank <= edge and before[r.ticker] > r.rank
-            and r.ticker in returns and returns[r.ticker] < typical
+            if r.ticker in before and r.rank <= edge < before[r.ticker]
+            and lagged(r.ticker)
         ]
         assert past["quiet"] == len(quiet) and past["edge"] == edge
         assert {m["t"] for m in past["quietNames"]} <= set(quiet)

@@ -530,3 +530,115 @@ def test_lease_liabilities_are_read_whole_or_from_their_two_halves():
     assert resolve(halves[:2], C, "1231").annual("operating_lease_liability") is None
     whole = halves + [balance("operating_lease_liability", "OperatingLeaseLiability", 2025, 100)]
     assert resolve(whole, C, "1231").annual("operating_lease_liability") == 100
+
+
+# ------------------------------------------------ the recheck of 30 December
+#
+# Every figure for ten companies, and twenty-nine criteria for all five
+# hundred, were recomputed from the stored filings by someone who had not
+# written this module. 13,437 of 13,545 agreed; these are the rest.
+
+def _quarters(metric, tag, year_2025, ytd_2025, ytd_2026, year_2024=None):
+    rows = [
+        year_fact(metric, tag, 2025, year_2025),
+        fact(metric, tag, "2025-09-30", ytd_2025, start="2025-01-01", form="10-Q"),
+        fact(metric, tag, "2026-09-30", ytd_2026, start="2026-01-01", form="10-Q"),
+    ]
+    if year_2024 is not None:
+        rows.append(year_fact(metric, tag, 2024, year_2024))
+    return rows
+
+
+def test_a_payment_is_sized_period_by_period_before_it_is_summed():
+    """Crown Castle files dividends paid as a negative in its 10-K and
+    a positive in its 10-Qs. Summed as signed, a year less nine months
+    plus nine months was -2080 + 1384 - 1615, and its size, 2311, was
+    more than was paid in any twelve months."""
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    rows += [
+        year_fact("dividends_paid", "PaymentsOfDividends", 2024, -2000),
+        year_fact("dividends_paid", "PaymentsOfDividends", 2025, -2080),
+        fact("dividends_paid", "PaymentsOfDividends", "2025-09-30", 1615,
+             start="2025-01-01", form="10-Q"),
+        fact("dividends_paid", "PaymentsOfDividends", "2026-09-30", 1384,
+             start="2026-01-01", form="10-Q"),
+    ]
+    assert resolve(rows, C, "1231").current("dividends_paid") == 2080 + 1384 - 1615
+
+
+def test_trailing_profit_is_the_shareholders_when_the_year_is_tagged_apart():
+    """Freeport tags the year's attributable profit one way and the
+    quarters' another. The one tag with all three periods was profit
+    before minority interests, and that was its net income."""
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    rows += _quarters("net_income", "ProfitLoss", 400, 290, 330, year_2024=380)
+    rows += [
+        year_fact("net_income", "NetIncomeLossAvailableToCommonStockholdersBasic", 2024, 180),
+        year_fact("net_income", "NetIncomeLossAvailableToCommonStockholdersBasic", 2025, 220),
+        fact("net_income", "NetIncomeLoss", "2025-09-30", 180, start="2025-01-01", form="10-Q"),
+        fact("net_income", "NetIncomeLoss", "2026-09-30", 300, start="2026-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.annual("net_income") == 220
+    assert f.current("net_income") == 220 + 300 - 180
+
+
+def test_one_class_of_holders_share_is_not_the_companys_profit():
+    """The public shareholders of Interactive Brokers own a quarter of
+    it, and its market value here is the whole company's. A share under
+    half of the whole is set aside for the whole. The line's own first
+    tag is never second-guessed: a company with large minority holders
+    that reports NetIncomeLoss is taken at its word."""
+    rows = [year_fact("revenue", "Revenues", 2025, 1000)]
+    apart = rows + [
+        year_fact("net_income", "NetIncomeLossAvailableToCommonStockholdersBasic", 2025, 80),
+        year_fact("net_income", "ProfitLoss", 2025, 400),
+    ]
+    assert resolve(apart, C, "1231").annual("net_income") == 400
+    stated = rows + [
+        year_fact("net_income", "NetIncomeLoss", 2025, 80),
+        year_fact("net_income", "ProfitLoss", 2025, 400),
+    ]
+    assert resolve(stated, C, "1231").annual("net_income") == 80
+    close = rows + [
+        year_fact("net_income", "NetIncomeLossAvailableToCommonStockholdersBasic", 2025, 370),
+        year_fact("net_income", "ProfitLoss", 2025, 400),
+    ]
+    assert resolve(close, C, "1231").annual("net_income") == 370
+
+
+def test_two_years_either_side_of_a_recast_are_not_one_company():
+    """GE's 2022 and 2023 were restated in 2025 for the second spin-off
+    and its 2020 never was. Years stated before a later year's recast
+    are the old company."""
+    rows = [
+        year_fact("revenue", "Revenues", 2020, 800),
+        year_fact("revenue", "Revenues", 2021, 760),
+        year_fact("revenue", "Revenues", 2022, 770),
+        year_fact("revenue", "Revenues", 2022, 300, filed="2025-02-03"),   # recast
+        year_fact("revenue", "Revenues", 2023, 680),
+        year_fact("revenue", "Revenues", 2023, 350, filed="2025-02-03"),   # recast
+        year_fact("revenue", "Revenues", 2024, 390, filed="2025-02-03"),
+        year_fact("revenue", "Revenues", 2025, 460),
+    ]
+    f = resolve(rows, C, "1231")
+    assert not f.same_company(0, 5), "2025 against 2020 crosses it"
+    assert not f.same_company(0, 4)
+    assert f.same_company(0, 3), "2022 was recast with the rest"
+    assert f.same_company(4, 5), "2021 against 2020 is the old company throughout"
+    whole = resolve([year_fact("revenue", "Revenues", y, 100 + y - 2020) for y in range(2020, 2026)], C, "1231")
+    assert whole.same_company(0, 5)
+
+
+def test_a_dividend_per_share_in_the_wrong_units_is_put_back():
+    """Mosaic's 10-Q gives nine months of dividends as 440,000 a share."""
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    rows += [
+        year_fact("dps", "CommonStockDividendsPerShareDeclared", 2024, 0.84),
+        year_fact("dps", "CommonStockDividendsPerShareDeclared", 2025, 0.88),
+        fact("dps", "CommonStockDividendsPerShareDeclared", "2025-09-30", 0.66,
+             start="2025-01-01", form="10-Q"),
+        fact("dps", "CommonStockDividendsPerShareDeclared", "2026-09-30", 660000,
+             start="2026-01-01", form="10-Q"),
+    ]
+    assert resolve(rows, C, "1231").current("dps") == pytest.approx(0.88 + 0.66 - 0.66)

@@ -82,16 +82,18 @@ def payload(panel, then: dict | None = None, notes: dict | None = None,
             "paid": len(then.get("dividends") or {}),
         }
     if periods:
-        # Six figures is more than the test can tell apart, and these
-        # are four more panels on the wire.
+        # Sent whole, like the panel. They used to be cut to six
+        # figures to save room, and a value cut short changes a tie:
+        # five of twelve quarterly rankings had one adjacent pair
+        # swapped against the Python reference.
         out["periods"] = [
             {
                 "as_of": p["as_of"], "end": p["end"],
                 "V": [
-                    [_short(p["values"].get(cid, {}).get(t)) for t in tickers]
+                    [_finite(p["values"].get(cid, {}).get(t)) for t in tickers]
                     for cid in panel.criteria
                 ],
-                "ret": [_short(p["returns"].get(t)) for t in tickers],
+                "ret": [_finite(p["returns"].get(t)) for t in tickers],
             }
             for p in periods
         ]
@@ -115,11 +117,6 @@ def _finite(x):
     if x is None or not isinstance(x, (int, float)) or not math.isfinite(x):
         return None
     return float(x)
-
-
-def _short(x):
-    x = _finite(x)
-    return None if x is None else float(f"{x:.6g}")
 
 
 def render(**args):

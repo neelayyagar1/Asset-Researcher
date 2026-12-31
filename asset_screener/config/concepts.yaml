@@ -134,10 +134,16 @@ items:
     label: Net income
     kind: flow
     unit: USD
+    # Profit that belongs to the shareholders, in that order. ProfitLoss
+    # is before the share owed to minority holders and is last for that
+    # reason: Freeport tags its attributable profit only as "available
+    # to common", and with ProfitLoss ahead of it the screen read $5.0bn
+    # where $3.4bn is Freeport's, and a P/E of 14 where it is 21.
+    whole: ProfitLoss
     tags:
       - NetIncomeLoss
-      - ProfitLoss
       - NetIncomeLossAvailableToCommonStockholdersBasic
+      - ProfitLoss
   eps_diluted:
     label: Diluted EPS
     kind: flow
@@ -207,9 +213,11 @@ items:
     kind: flow
     unit: USD
     magnitude: true
+    # The common-stock tag first where a filer gives one: the plain tag
+    # includes what was paid on preferred shares.
     tags:
-      - PaymentsOfDividends
       - PaymentsOfDividendsCommonStock
+      - PaymentsOfDividends
       - PaymentsOfOrdinaryDividends
   dividends_declared:
     label: Dividends declared

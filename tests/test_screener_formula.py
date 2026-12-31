@@ -286,3 +286,18 @@ def test_a_missing_annual_line_mixes_nothing():
 
 def test_without_a_basis_a_formula_is_read_as_written():
     assert mixed_scope(basis=None).evaluate(parse("fees / interest")) == 10
+
+
+def test_a_growth_rate_is_not_given_across_a_recast():
+    """After a spin-off the latest years are the new company and the
+    base year is the old one. GE's revenue "fell 4.6% a year" from 2020
+    to 2025 across a line no business crossed."""
+    from asset_screener.formula import Scope, parse
+
+    history = {0: 460.0, 5: 800.0, 3: 300.0}
+    scope = Scope(
+        lambda name, mode, offset: history.get(offset), {"revenue"}, {}, {},
+        same_company=lambda newer, older: not (older >= 4 > newer),
+    )
+    assert scope.evaluate(parse("cagr(revenue, 5)")) is None
+    assert scope.evaluate(parse("cagr(revenue, 3)")) == pytest.approx((460 / 300) ** (1 / 3) - 1)

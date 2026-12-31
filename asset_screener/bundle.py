@@ -77,16 +77,50 @@ def unpack(blob: bytes, key: str, folder: Path) -> Path:
     return folder / STORE_NAME
 
 
+_MARK = ".bundle"
+
+
+def _signature(bundle: Path) -> str:
+    """Which copy of the bundle this is, without reading 48 MB of it."""
+    try:
+        seen = bundle.stat()
+    except OSError:
+        return ""
+    return f"{seen.st_size}-{seen.st_mtime_ns}"
+
+
+def stale(store: Path, bundle: Path | None = None) -> bool:
+    """Is there a shipped store to open that is not the one in place?
+
+    True with no store at all. True, too, when the store in place was
+    unpacked from an earlier bundle: a host that is handed new code keeps
+    its disk, and without this it went on serving the data it unpacked
+    the first time, whatever was pushed after. A store that was BUILT
+    here has no mark beside it and is never replaced - that is the
+    owner's own machine, and its store is the original.
+    """
+    bundle = bundle or BUNDLE_PATH
+    if not store.exists():
+        return bundle.exists()
+    mark = store.parent / _MARK
+    try:
+        unpacked_from = mark.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return bool(unpacked_from) and unpacked_from != _signature(bundle)
+
+
 def restore(store: Path, key: str, bundle: Path | None = None) -> bool:
     """Put the shipped store where the app looks for it, if there is one
     and it can be opened. True when the store is now there."""
-    if store.exists():
-        return True
     bundle = bundle or BUNDLE_PATH
+    if not stale(store, bundle):
+        return store.exists()
     if not key or not bundle.exists():
-        return False
+        return store.exists()
     try:
         unpack(bundle.read_bytes(), key, store.parent)
+        (store.parent / _MARK).write_text(_signature(bundle), encoding="utf-8")
     except (ValueError, OSError, tarfile.TarError):
-        return False
+        return store.exists()
     return store.exists()

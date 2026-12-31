@@ -194,7 +194,11 @@ class Scope:
         scalars: dict[str, float | None],
         definitions: dict[str, ast.Expression],
         basis: Callable[[str], str | None] | None = None,
+        same_company: Callable[[int, int], bool] | None = None,
     ) -> None:
+        # Whether two fiscal years, counted back from the last, describe
+        # one company (fundamentals.Fundamentals.same_company).
+        self._same_company = same_company
         self._lookup = lookup
         self._raw = raw_names
         self._scalars = scalars
@@ -433,6 +437,8 @@ class Scope:
                 years = self._window(node, 1)
                 if years < 1:
                     raise FormulaError("cagr() needs at least one year.")
+                if self._same_company and not self._same_company(offset, offset + years):
+                    return None
                 last = self._eval(expr, "fy", offset)
                 first = self._eval(expr, "fy", offset + years)
                 # A compound rate between a negative and a positive value

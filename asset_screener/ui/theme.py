@@ -297,8 +297,12 @@ textarea[aria-label="Holdings"], textarea[aria-label="Formula"] {
 [data-testid="stMultiSelect"] > div > div:focus-within { border-color: var(--ink) !important; }
 [data-testid="stMultiSelect"] input { font-family: var(--ui); font-size: var(--t2); }
 [data-testid="stMultiSelect"] input:focus-visible { outline: 0 !important; }
-.st-key-compare_bar [data-testid="stColumn"]:last-child [data-testid="stButtonGroup"] {
-  justify-content: flex-end; }
+/* Three controls in one row: one height, and the last one ends where
+   the page does. */
+.st-key-compare_bar [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
+  align-items: flex-end; }
+.st-key-compare_bar .stButton button,
+.st-key-compare_bar [data-testid="stButtonGroup"] button { min-height: 40px; height: 40px; }
 .st-key-compare_bar { margin-bottom: var(--s2); }
 .st-key-stands_bar [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
   align-items: flex-end; }
@@ -339,6 +343,9 @@ textarea[aria-label="Holdings"], textarea[aria-label="Formula"] {
 [data-testid="stExpander"] summary p { font-family: var(--ui);
   font-size: var(--t2); font-weight: 500; color: var(--ink); }
 [data-testid="stExpanderDetails"] { padding: 0 0 var(--s4); }
+/* A table that ends an open section does not rule its last row: the
+   next section's own rule is a few pixels under it. */
+[data-testid="stExpanderDetails"] [data-testid="stMarkdownContainer"] table.as-table tr:last-child td { border-bottom: 0; }
 
 [data-testid="stTabs"] [role="tablist"] { gap: var(--s5); }
 [data-testid="stTab"] { padding: 0; background: none; }
@@ -471,7 +478,8 @@ table.as-compare td.c::before { content: ""; position: absolute; inset: 3px 2px;
   border-radius: 2px; background: var(--tone, transparent); opacity: var(--a, 0); }
 table.as-compare td.c span { position: relative; }
 .as-at { font-size: var(--t2); margin-left: var(--s3); color: var(--ink2);
-  display: inline-block; min-width: 34px; text-align: right; }
+  display: inline-block; min-width: 40px; text-align: right;
+  font-variant-numeric: tabular-nums; }
 .as-way { color: var(--ink2); margin-left: 2px; cursor: help; }
 .as-at.good { color: var(--good); font-weight: 600; }
 .as-at.bad { color: var(--bad); font-weight: 600; }

@@ -51,6 +51,9 @@ _STALE_YEAR_DAYS = 460
 # A year whose figure a later filing moved by more than this was recast,
 # not corrected: a spin-off, a merger of entities, a new standard.
 _RESTATED = 0.05
+# A year's revenue restated by this much is a different company: a
+# spin-off or a disposal, recast for the years the next report shows.
+_RECAST = 0.10
 
 # What anchors "the latest period": the three statements' top lines. A
 # company is as current as the newest period any of them reports.
@@ -67,6 +70,9 @@ _NEW_BASIS = 1.15
 # And one this far is not a split either. A filer that was a shell with
 # a thousand shares before a merger restates its count 600,000-fold.
 _NO_SPLIT = 300
+# No company here pays a dividend of this many dollars a share in a
+# period; a figure above it is in the wrong units.
+_DIVIDEND_CEILING = 500.0
 
 
 def _days_between(a: str, b: str) -> int:
@@ -107,6 +113,35 @@ class Fundamentals:
     _current: dict[tuple[str, int], float | None] = field(default_factory=dict)
     # metric -> "TTM" | "FY" | "MRQ" for the current value at offset 0
     basis: dict[str, str] = field(default_factory=dict)
+    # Fiscal year end -> when its standing revenue was filed, and, for
+    # a year whose revenue was recast, when the recast was filed.
+    revenue_filed: dict[str, str] = field(default_factory=dict)
+    revenue_recast: dict[str, str] = field(default_factory=dict)
+
+    def same_company(self, years_back: int, further_back: int) -> bool:
+        """Do two fiscal years describe one company?
+
+        After a spin-off the next annual report restates the two years
+        beside the new one and nothing ever restates the years before
+        those. GE's 2025 is GE Aerospace and its 2020 is the conglomerate:
+        revenue "fell 4.6% a year" across a line no business crossed. A
+        rate measured across the recast is not given.
+        """
+        ends = self.fiscal_year_ends
+        if not (0 <= years_back < len(ends) and 0 <= further_back < len(ends)):
+            return True
+        newer, older = ends[-1 - years_back], ends[-1 - further_back]
+        stated = self.revenue_filed.get(older)
+        if stated is None:
+            return True
+        # A later year recast after the older year was last stated: the
+        # older year was not carried onto the new basis with it. (GE's
+        # 2020 was itself restated once, in 2023, for the first spin-off;
+        # it was not restated for the second.)
+        return not any(
+            older < end <= newer and filed > stated
+            for end, filed in self.revenue_recast.items()
+        )
 
     @property
     def latest_period(self) -> str | None:
@@ -156,6 +191,11 @@ class _Facts:
         self.filed: dict[tuple[str, str, str, str], str] = {
             key: row.filed for key, row in latest.items()
         }
+        # How far each restated period moved: standing value over first.
+        self.moved: dict[tuple[str, str, str, str], float] = {
+            key: latest[key].value / first[key].value
+            for key in self.restated if first[key].value
+        }
         # metric -> tag -> [(start, end, value)]
         self.by_tag: dict[str, dict[str, list[tuple[str, str, float]]]] = {}
         self.rows = list(latest.values())
@@ -197,6 +237,17 @@ def _pick_main(concept: Concept, per_tag: dict[str, float]) -> float | None:
         return max(candidates) if candidates else None
     for tag in concept.tags:
         if tag in per_tag:
+            # A tag that states under half of the line's widest reading
+            # is one class of holder's share, not the company's: the
+            # public shareholders of Interactive Brokers own a quarter
+            # of it, and its market value here is the whole company's.
+            whole = per_tag.get(concept.whole) if concept.whole else None
+            # The line's own first tag is never second-guessed.
+            if (
+                whole and whole > 0 and tag not in (concept.whole, concept.tags[0])
+                and per_tag[tag] < whole / 2
+            ):
+                return whole
             return per_tag[tag]
     return None
 
@@ -309,6 +360,42 @@ def _in_units(rows: list[FactRow], concepts: dict[str, Concept]) -> list[FactRow
             else:
                 for each in per_share.rows_at(row).values():
                     scale[each] = slip
+    return [
+        replace(row, value=row.value * scale[row]) if row in scale else row
+        for row in rows if row not in unreadable
+    ]
+
+
+def _dividends_in_units(rows: list[FactRow], concepts: dict[str, Concept]) -> list[FactRow]:
+    """A dividend per share tagged in thousands or millions, put back.
+
+    Mosaic's 10-Q gives nine months of dividends as 440,000 a share: 44
+    cents, entered in the units of the table it came from. The share
+    count and EPS have a check to be read against (`_in_units`); a
+    dividend has only the company's own other dividends, which is
+    enough to tell cents from hundreds of thousands of dollars. One that
+    fits neither way is left out, not guessed at.
+    """
+    concept = concepts.get("dps")
+    if concept is None:
+        return rows
+    paid = [row for row in rows if row.metric == concept.name and row.value > 0]
+    usual = [row.value for row in paid if row.value < _DIVIDEND_CEILING]
+    wild = [row for row in paid if row.value >= _DIVIDEND_CEILING]
+    if not wild:
+        return rows
+    typical = statistics.median(usual) if usual else None
+    scale: dict[FactRow, float] = {}
+    unreadable: set[FactRow] = set()
+    for row in wild:
+        fits = [
+            slip for slip in (1e-3, 1e-6)
+            if typical and 1 / 8 < row.value * slip / typical < 8
+        ]
+        if len(fits) == 1:
+            scale[row] = fits[0]
+        else:
+            unreadable.add(row)
     return [
         replace(row, value=row.value * scale[row]) if row in scale else row
         for row in rows if row not in unreadable
@@ -556,6 +643,16 @@ def _trailing_twelve_months(
             base = year[2] if year else None
             this_year = _year_to_date(entries, last_year, anchor)
             that_year = earlier[2] if earlier else None
+            if concept.magnitude:
+                # A payment is a size, and its sign is the filer's habit:
+                # Crown Castle files dividends paid as a negative in its
+                # 10-K and a positive in its 10-Qs. Summed as signed and
+                # sized afterwards, a year less nine months plus nine
+                # months came to $2.3bn of dividends where $1.8bn was
+                # paid. Each period is sized before the sum.
+                base, this_year, that_year = (
+                    None if v is None else abs(v) for v in (base, this_year, that_year)
+                )
             if base is not None:
                 bases[tag] = base
             if this_year is not None:
@@ -566,7 +663,17 @@ def _trailing_twelve_months(
                 continue
             per_tag[tag] = base + this_year - that_year
         value = _pick(concept, per_tag)
-        if value is not None:
+        # The tag the year itself is read from, where tags are taken in
+        # order. Freeport files its attributable profit for the year
+        # under one tag and for the quarters under another; the only tag
+        # with all three periods was profit before minority interests,
+        # and that is what its trailing net income was. Where the year's
+        # own tag does not run through the quarters, each period is read
+        # by the concept's own choice, as below.
+        leading = next((tag for tag in concept.tags if tag in bases), None)
+        if value is not None and (
+            concept.pick == "max" or leading is None or leading in per_tag
+        ):
             return value, "TTM"
         # No single tag carries all three periods. Cummins reports its
         # year under one revenue tag and its quarters under another, and
@@ -576,6 +683,8 @@ def _trailing_twelve_months(
         parts = [_pick(concept, group) for group in (bases, this_years, that_years)]
         if all(part is not None for part in parts):
             return parts[0] + parts[1] - parts[2], "TTM"
+        if value is not None:
+            return value, "TTM"
     return _annual_value(facts, concept, last_year), "FY"
 
 
@@ -671,9 +780,16 @@ def resolve(
     fiscal_year_end: str = "",
 ) -> Fundamentals:
     """Build the annual and current views from as-of facts."""
-    facts = _Facts(_on_one_share_basis(rows, concepts))
+    facts = _Facts(_on_one_share_basis(_dividends_in_units(rows, concepts), concepts))
     out = Fundamentals()
     out.fiscal_year_ends = _fiscal_year_ends(facts, concepts, fiscal_year_end)
+    for (metric, _tag, start, end), filed in facts.filed.items():
+        if metric == "revenue" and start and is_annual(start, end):
+            out.revenue_filed[end] = max(filed, out.revenue_filed.get(end, ""))
+    for (metric, _tag, start, end), ratio in facts.moved.items():
+        if metric == "revenue" and start and is_annual(start, end) and abs(ratio - 1) > _RECAST:
+            filed = facts.restated[(metric, _tag, start, end)]
+            out.revenue_recast[end] = max(filed, out.revenue_recast.get(end, ""))
 
     for concept in concepts.values():
         values: dict[str, float] = {}

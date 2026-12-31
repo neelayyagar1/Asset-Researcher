@@ -199,6 +199,7 @@ class SessionPanel:
                 ChainMap(own, view.scalars),
                 ChainMap(self._definitions, self.base.definitions),
                 view.basis,
+                view.fundamentals.same_company,
             )
             self._scopes[ticker] = scope
         return scope
@@ -480,7 +481,8 @@ def build_panel(
             scalars=scalars,
         )
         view.scope = Scope(
-            view.lookup, raw_names, scalars, definitions, view.basis
+            view.lookup, raw_names, scalars, definitions, view.basis,
+            fundamentals.same_company,
         )
         scalars["implied_fcf_growth"] = _implied_growth(
             view.scope, company.statement_model

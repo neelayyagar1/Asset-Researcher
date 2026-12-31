@@ -30,6 +30,61 @@ from html import escape
 import streamlit as st
 import streamlit.components.v1 as components
 
+
+def _deployed() -> str:
+    """The commit this folder is at, read from git's own files."""
+    from pathlib import Path
+
+    git = Path(__file__).resolve().parent / ".git"
+    try:
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref: "):
+            return head
+        ref = head[5:]
+        loose = git / ref
+        if loose.exists():
+            return loose.read_text(encoding="utf-8").strip()
+        for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+            if line.endswith(" " + ref):
+                return line.split(" ", 1)[0]
+    except OSError:
+        pass
+    return ""
+
+
+@st.cache_resource(show_spinner=False)
+def _started_at() -> dict:
+    return {"commit": _deployed()}
+
+
+def _follow_the_deploy() -> None:
+    """Run the code that was pushed, all of it.
+
+    The host updates a running app by pulling the new files and running
+    this script again. This script is read afresh; the modules it imports
+    are not, because they are already loaded. After a push the site ran
+    new entry code against old components: the tab said "Asset Projects"
+    and the sign-in screen under it was last week's. It stayed that way
+    until the host was rebuilt.
+
+    When the commit on disk is not the one this process started on, the
+    project's own modules are dropped so the imports below load them
+    again, and everything cached from the old code goes with them.
+    """
+    import sys
+
+    started, now = _started_at(), _deployed()
+    if not now or now == started["commit"]:
+        return
+    for name in [m for m in sys.modules if m.split(".")[0] in ("asset_researcher", "asset_screener")]:
+        del sys.modules[name]
+    st.cache_resource.clear()
+    st.cache_data.clear()
+    _started_at()
+
+
+_follow_the_deploy()
+
 from asset_researcher.analysis.assemble import assemble_bundle
 from asset_researcher.analysis.mandate import (
     default_profile,

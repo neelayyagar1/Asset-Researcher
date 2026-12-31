@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1372 tests, no network, about two minutes. Every fix below was
+1381 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1150,8 +1150,80 @@ Your notes after the first look at the live site, and what was done.
   - At a narrow window: the filter controls ran past the rail, and the
     not-ranked reasons touched their row lines.
 - **Not changed, and why.** The sign-in screen's two vertical rules are
-  the Researcher's page frame and were left. Chart labels can still sit
-  close to a dot that is not theirs.
+  the Researcher's page frame and were left.
+
+## The recheck of the figures (30 December 2026)
+
+Two people who had not written the code recomputed its figures from the
+stored filings and prices, with their own code.
+
+**What agreed.** Twenty-nine fundamental criteria for all 500 companies:
+13,437 of 13,545 figures. The six price criteria for all 500: 3,000 of
+3,000. Every score, rank, percentile and exclusion on Quality
+compounder. The year-ago returns. On the Analysis tab, about 390
+figures across three screens (the year-on gap and its range, the
+within-sector gap, every correlation, the quarter-by-quarter table, the
+flags, the growth the price needs): all of them. Nothing impossible in
+48,259 cells.
+
+**What was wrong, and is fixed.** Each has a test in
+`tests/test_screener_fundamentals.py` or `test_screener_analysis.py`.
+
+- **Net income before minority interests.** Freeport tags the year's
+  attributable profit one way and the quarters' another, and the only
+  tag with every period was profit before minority holders: $5.0bn
+  where $3.4bn is Freeport's, a P/E of 14 where it is 21. CF and Simon
+  the same way. About 25 more companies moved by a few percent onto
+  the shareholders' figure.
+- **Crown Castle's dividend.** It files dividends paid as a negative in
+  the 10-K and a positive in the 10-Qs. Summed as signed, twelve months
+  came to $2.3bn where $1.8bn was paid: a yield of 6.0% where it is
+  4.8%. Each period is now sized before the sum.
+- **Growth across a spin-off.** GE's 2025 is GE Aerospace and its 2020
+  is the conglomerate; revenue "fell 4.6% a year". A growth rate is now
+  blank where a later year was recast after the base year was last
+  stated. 36 companies lose a five-year revenue rate that was not one.
+- **Mosaic's dividend** was filed as 440,000 a share and dropped from
+  the year-ago test; its return was −11.8% where it is −8.3%.
+- **"Climbed into the top quarter"** counted names that were already in
+  it (30 shown on Quality compounder, 17 had climbed in). And on a
+  short screen "the price has not followed" was the wrong way round.
+- **Wording that did not match the number.** "Price since" is a return
+  with dividends and now says so. "347 companies paid one" counted all
+  500, not the ones tested. The flagged headline and its sentence
+  counted names with both kinds of flag differently. The criteria
+  table now says which way its sign reads.
+- **The quarterly panels** were sent to the browser cut to six figures,
+  which swapped one adjacent pair in five of twelve quarterly rankings
+  against the Python reference. They are sent whole.
+
+**Known, and not fixed.**
+
+- **Sempra's trailing revenue** is about 9% low. It files total revenue
+  once a year and contract revenue each quarter, so the trailing figure
+  is built from the component. A rule that fell back to the year fixed
+  Sempra and broke Hasbro, whose annual-only tag is the inflated one;
+  it was taken out. Hasbro's five-year revenue growth reads −0.4% where
+  −3.0% is right, for the same reason.
+- **Boeing shows a 0.3% dividend yield.** It is the dividend on its
+  preferred shares, filed under the plain dividends tag. The store does
+  not hold the tag that would separate them.
+- **Not checked:** whether the stored facts match what the SEC, FINRA
+  and the price providers published. That is the second-provider
+  comparison on the Data page, which is a different check.
+
+## Deploys (30 December 2026)
+
+A push used to leave the live site half-updated: the entry file new,
+every imported module old, and the data whatever was unpacked first.
+
+- `app.py` now compares the commit on disk with the one the process
+  started on and reloads the project's modules when they differ.
+- The Screener re-opens the sealed bundle when a newer one arrives. A
+  store built on your own machine is never replaced.
+- The first deploy carrying these two cannot use them (the old code is
+  what is running). `requirements.txt` has a line to change when a
+  rebuild has to be forced.
 
 ## The user panel (24 December 2026)
 
@@ -1674,7 +1746,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 484 tests on the screen, no network, in the main suite. The
+- 490 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

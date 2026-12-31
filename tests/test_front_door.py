@@ -228,3 +228,59 @@ def test_neither_product_dims_the_page_while_it_redraws():
 
     for sheet in (researcher.stylesheet(), screener.stylesheet()):
         assert '[data-stale="true"] { opacity: 1 !important' in sheet
+
+
+def test_a_newer_bundle_replaces_the_store_an_older_one_left(tmp_path):
+    """A host keeps its disk when it is handed new code. It went on
+    serving the data it unpacked the first time."""
+    import os
+
+    def sealed_with(marker: str, name: str) -> Path:
+        source = tmp_path / name
+        source.mkdir()
+        store = source / bundle.STORE_NAME
+        with sqlite3.connect(store) as db:
+            db.execute("create table t (v text)")
+            db.execute("insert into t values (?)", (marker,))
+        blob = tmp_path / f"{name}.enc"
+        blob.write_bytes(bundle.pack(store, None, "the-key"))
+        return blob
+
+    def held(store: Path) -> str:
+        with sqlite3.connect(store) as db:
+            return db.execute("select v from t").fetchone()[0]
+
+    first, second = sealed_with("first", "a"), sealed_with("second", "b")
+    there = tmp_path / "host" / bundle.STORE_NAME
+    assert bundle.stale(there, first)
+    assert bundle.restore(there, "the-key", first) and held(there) == "first"
+    assert not bundle.stale(there, first), "the same bundle is not unpacked twice"
+    shipped = tmp_path / "shipped.enc"
+    shipped.write_bytes(first.read_bytes())
+    assert bundle.restore(there, "the-key", shipped)
+    shipped.write_bytes(second.read_bytes())
+    os.utime(shipped, ns=(1, 1))
+    assert bundle.stale(there, shipped)
+    assert bundle.restore(there, "the-key", shipped) and held(there) == "second"
+
+
+def test_a_store_built_on_this_machine_is_never_replaced_by_a_bundle(tmp_path):
+    """No mark beside it means nobody unpacked it: it is the original."""
+    store = tmp_path / bundle.STORE_NAME
+    with sqlite3.connect(store) as db:
+        db.execute("create table t (v text)")
+    blob = tmp_path / "shipped.enc"
+    blob.write_bytes(b"anything at all")
+    assert not bundle.stale(store, blob)
+    assert bundle.restore(store, "the-key", blob)
+    with sqlite3.connect(store) as db:
+        assert db.execute("select count(*) from t").fetchone()[0] == 0
+
+
+def test_the_app_reloads_its_own_modules_when_the_commit_changes():
+    """After a push the host ran new entry code against modules it had
+    already loaded. The check sits ahead of every project import."""
+    source = Path(APP).read_text(encoding="utf-8")
+    call = source.index("\n_follow_the_deploy()\n")
+    assert call < source.index("\nfrom asset_researcher.")
+    assert "del sys.modules[name]" in source and "st.cache_resource.clear()" in source
