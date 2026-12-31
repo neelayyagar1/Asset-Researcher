@@ -13,7 +13,7 @@ from datetime import date
 import pytest
 
 from asset_screener.concepts import load_concepts
-from asset_screener.engine import _dividend_scalars, build_panel
+from asset_screener.engine import _dividend_scalars, _record_holds, build_panel
 from asset_screener.fundamentals import resolve
 from asset_screener.library import load_library
 from asset_screener.store import Store
@@ -88,17 +88,70 @@ def test_the_record_is_on_todays_share_basis_and_knows_who_pays_nothing(tmp_path
     )
     store.replace_dividends("NONE", [], [], "2026-12-30")
     record = store.dividend_record()
-    assert record["SPLT"] == [("2024-03-01", 1.00), ("2026-03-01", 1.10)]
+    assert record["SPLT"] == [("2024-03-01", 1.00, "CD"), ("2026-03-01", 1.10, "CD")]
     assert record["NONE"] == [], "asked, and pays nothing: known, not unknown"
     assert "NEVER" not in record
 
 
 def test_twelve_months_of_dividends_and_five_years_of_growth():
-    paid = [("2021-03-01", 0.50), ("2021-09-01", 0.50),
-            ("2026-03-01", 0.80), ("2026-09-01", 0.80), ("2025-11-01", 9.99)]
+    paid = [("2021-03-01", 0.50, "CD"), ("2021-09-01", 0.50, "CD"),
+            ("2026-03-01", 0.80, "CD"), ("2026-09-01", 0.80, "CD"),
+            ("2025-11-01", 9.99, "CD")]
     said = _dividend_scalars(paid, date(2026, 12, 30))
     assert said["div_ps_12m"] == pytest.approx(1.60)
     assert said["div_ps_growth_5y"] == pytest.approx((1.60 / 1.00) ** 0.2 - 1)
+
+
+def test_a_special_dividend_is_cash_received_and_not_growth():
+    """Costco: a $30 special in a year of $5.71 of regular dividends."""
+    paid = [("2021-06-01", 3.00, "CD"), ("2026-06-01", 5.71, "CD"),
+            ("2026-11-24", 30.0, "SC")]
+    said = _dividend_scalars(paid, date(2026, 12, 30))
+    assert said["div_ps_12m"] == pytest.approx(35.71)
+    assert said["div_ps_growth_5y"] == pytest.approx((5.71 / 3.00) ** 0.2 - 1)
+
+
+def test_a_special_the_exchange_did_not_label_is_not_growth_either():
+    """T. Rowe Price, 2021: four of $1.08 and a $3.00, all filed as ordinary."""
+    paid = [("2021-03-15", 1.08, "CD"), ("2021-06-14", 1.08, "CD"),
+            ("2021-06-24", 3.00, "CD"), ("2021-09-14", 1.08, "CD"),
+            ("2021-12-14", 1.08, "CD")] + [
+        (day, 1.30, "CD") for day in ("2026-03-13", "2026-06-12", "2026-09-14", "2026-12-14")
+    ]
+    said = _dividend_scalars(paid, date(2026, 12, 30))
+    assert said["div_ps_growth_5y"] == pytest.approx((5.20 / 4.32) ** 0.2 - 1)
+
+
+class _Filed:
+    def __init__(self, dps, end="2026-09-30"):
+        self._dps, self.latest_period = dps, end
+
+    def current(self, name, back=0):
+        return self._dps
+
+
+def test_a_record_short_of_the_filing_is_set_aside():
+    """Freeport: the filing states $0.15 a quarter, the record $0.075."""
+    quarters = ["2025-10-15", "2026-01-15", "2026-04-15", "2026-07-15"]
+    short = [(day, 0.075, "CD") for day in quarters]
+    whole = [(day, 0.15, "CD") for day in quarters]
+    assert not _record_holds(short, _Filed(0.60))
+    assert _record_holds(whole, _Filed(0.60))
+    assert not _record_holds([], _Filed(0.915)), "a symbol the provider does not know"
+
+
+def test_a_payment_days_after_the_quarter_closed_still_counts():
+    """General Electric: the year's fourth dividend went ex on 5 October."""
+    paid = [("2025-12-29", 0.36, "CD"), ("2026-03-09", 0.47, "CD"),
+            ("2026-07-06", 0.47, "CD"), ("2026-10-05", 0.47, "CD")]
+    assert _record_holds(paid, _Filed(1.77))
+
+
+def test_a_record_that_says_more_or_has_nothing_to_answer_to_stands():
+    year = [("2025-11-12", 0.67, "CD"), ("2026-02-10", 0.67, "CD"),
+            ("2026-05-12", 0.67, "CD"), ("2026-08-12", 0.67, "CD")]
+    assert _record_holds(year, _Filed(0.67)), "Visa: the filing tags one quarter"
+    assert _record_holds([], _Filed(None)), "Boeing: no dividend per share is filed"
     nothing = _dividend_scalars([], date(2026, 12, 30))
     assert nothing == {"div_ps_12m": 0.0, "div_ps_growth_5y": None}
 

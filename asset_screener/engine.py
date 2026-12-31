@@ -475,7 +475,9 @@ def build_panel(
             basis = (
                 later_splits(store.facts(company.cik), concepts, as_of) if historical else 1.0
             )
-            scalars.update(_dividend_scalars(paid_record[company.ticker], today, basis))
+            paid = paid_record[company.ticker]
+            if _record_holds(paid, fundamentals, basis):
+                scalars.update(_dividend_scalars(paid, today, basis))
         scalars.update(_event_counts(
             store.filings(company.cik, as_of),
             store.get_meta(f"filings_from:{company.cik}"),
@@ -516,24 +518,79 @@ def build_panel(
     return panel
 
 
+_RECORD_SHORT = 0.90
+_SPECIAL = 2.0
+_RECORD_SLACK_DAYS = 45
+
+
+def _record_holds(paid: list[tuple[str, float, str]], fundamentals, basis: float = 1.0) -> bool:
+    """Whether the exchange's record accounts for what the company says
+    it paid a share.
+
+    The record is the better measurement where it is whole: it is of the
+    common share alone, and it is current to the day. It is not always
+    whole. Freeport's filings state $0.15 a quarter and the record holds
+    $0.075, the base dividend without the variable one; Ford's is short
+    its supplemental; BNY's is the record of a fund that used the ticker
+    before the bank took it. So the record is held against the filing
+    over the filing's own twelve months, and a record more than a tenth
+    short of it is set aside for that company, which then reads from its
+    filings as before.
+
+    The window is tried six weeks either side as well: the filing counts
+    a dividend when it is declared and the record when the share goes
+    ex, and General Electric's fourth payment of the year went ex five
+    days after the quarter closed. A record that says MORE than the
+    filing is believed - Visa's filing tags one quarter's dividend where
+    the year's belongs. Nothing filed per share, nothing to hold it
+    against, and the record stands.
+    """
+    filed, end = fundamentals.current("dps", 0), fundamentals.latest_period
+    if not filed or filed <= 0 or not end:
+        return True
+    close = date.fromisoformat(end[:10])
+    most = 0.0
+    for shift in (-_RECORD_SLACK_DAYS, 0, _RECORD_SLACK_DAYS):
+        late = close + timedelta(days=shift)
+        early = (late - timedelta(days=365)).isoformat()
+        most = max(most, sum(a for ex, a, _ in paid if early < ex <= late.isoformat()))
+    return most * basis >= _RECORD_SHORT * filed
+
+
 def _dividend_scalars(
-    paid: list[tuple[str, float]], today: date, basis: float = 1.0
+    paid: list[tuple[str, float, str]], today: date, basis: float = 1.0
 ) -> dict[str, float | None]:
     """What a common share was paid in the last twelve months, and how
-    fast that has grown in five years. `paid` is (ex date, amount).
+    fast the regular dividend has grown in five years. `paid` is
+    (ex date, amount, kind).
 
     Zero, not blank, for a company in the record that has paid nothing:
-    "pays no dividend" is a fact about it. Growth needs a payment in
+    "pays no dividend" is a fact about it. A special dividend is cash a
+    holder received, so it is in the twelve months' total; it is not in
+    the growth rate, where one $30 payment from Costco would read as a
+    dividend that had grown fivefold. Growth needs a regular payment in
     both windows.
     """
-    def over(newest: int, oldest: int) -> float:
+    def over(newest: int, oldest: int, regular: bool = False) -> float:
         late = (today - timedelta(days=newest)).isoformat()
         early = (today - timedelta(days=oldest)).isoformat()
-        return sum(amount for ex, amount in paid if early < ex <= late) * basis
+        amounts = [
+            amount for ex, amount, kind in paid
+            if early < ex <= late and not (regular and kind == "SC")
+        ]
+        if regular and amounts:
+            # The exchange does not always say which payment was the
+            # special one: T. Rowe Price's $3.00 in 2021 is on the record
+            # as an ordinary dividend beside four of $1.08. A payment
+            # more than twice the usual one that year is not the regular
+            # dividend, whatever it was called.
+            usual = sorted(amounts)[(len(amounts) - 1) // 2]
+            amounts = [a for a in amounts if a <= _SPECIAL * usual]
+        return sum(amounts) * basis
 
-    now, then = over(0, 365), over(5 * 365, 6 * 365)
+    now, then = over(0, 365, True), over(5 * 365, 6 * 365, True)
     growth = (now / then) ** (1 / 5) - 1 if now > 0 and then > 0 else None
-    return {"div_ps_12m": now, "div_ps_growth_5y": growth}
+    return {"div_ps_12m": over(0, 365), "div_ps_growth_5y": growth}
 
 
 _LABELS: dict[str, str] = {}

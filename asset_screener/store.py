@@ -459,10 +459,12 @@ class Store:
                 (f"dividends_asked:{ticker}", asked),
             )
 
-    def dividend_record(self) -> dict[str, list[tuple[str, float]]]:
-        """ticker -> [(ex date, amount per share on TODAY's share basis)],
-        oldest first, for every company the record was asked about. A
-        company that has paid nothing is here with an empty list."""
+    def dividend_record(self) -> dict[str, list[tuple[str, float, str]]]:
+        """ticker -> [(ex date, amount per share on TODAY's share basis,
+        kind)], oldest first, for every company the record was asked
+        about. A company that has paid nothing is here with an empty
+        list. Kind is the exchange's: "CD" a regular dividend, "SC" a
+        special one."""
         asked = [
             row["key"].split(":", 1)[1]
             for row in self._db.execute(
@@ -472,9 +474,9 @@ class Store:
         splits: dict[str, list[tuple[str, float]]] = {}
         for row in self._db.execute("SELECT ticker, date, ratio FROM splits").fetchall():
             splits.setdefault(row["ticker"], []).append((row["date"], row["ratio"]))
-        out: dict[str, list[tuple[str, float]]] = {ticker: [] for ticker in asked}
+        out: dict[str, list[tuple[str, float, str]]] = {ticker: [] for ticker in asked}
         for row in self._db.execute(
-            "SELECT ticker, ex_date, amount FROM dividends ORDER BY ticker, ex_date"
+            "SELECT ticker, ex_date, amount, kind FROM dividends ORDER BY ticker, ex_date"
         ).fetchall():
             if row["ticker"] not in out:
                 continue
@@ -484,7 +486,7 @@ class Store:
                 # the old, fewer shares.
                 if day > row["ex_date"] and ratio > 0:
                     since *= ratio
-            out[row["ticker"]].append((row["ex_date"], row["amount"] / since))
+            out[row["ticker"]].append((row["ex_date"], row["amount"] / since, row["kind"]))
         return out
 
     def prices(self, ticker: str) -> list[tuple[str, float]]:

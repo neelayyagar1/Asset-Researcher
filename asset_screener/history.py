@@ -145,11 +145,12 @@ def year_ago(store: Store, library: Library, panel: Panel) -> dict | None:
         before, after = _close_on(bars, start), _close_on(bars, end)
         if before and after:
             returns[ticker] = after / before - 1
-            if ticker in record:
+            if ticker in record and panel.views[ticker].scalars.get("div_ps_12m") is not None:
                 # What was actually paid on a share between the two days,
-                # from the exchange's record. Both it and the stored
-                # close are on today's share basis.
-                paid = sum(a for ex, a in record[ticker] if start < ex <= end) / before
+                # from the exchange's record, where the panel found that
+                # record whole. Both it and the stored close are on
+                # today's share basis.
+                paid = sum(a for ex, a, _ in record[ticker] if start < ex <= end) / before
             else:
                 paid = _dividend_yield(panel, ticker, before)
             if paid:

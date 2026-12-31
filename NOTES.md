@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1405 tests, no network, about two minutes. Every fix below was
+1410 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1205,9 +1205,6 @@ flags, the growth the price needs): all of them. Nothing impossible in
   Sempra and broke Hasbro, whose annual-only tag is the inflated one;
   it was taken out. Hasbro's five-year revenue growth reads −0.4% where
   −3.0% is right, for the same reason.
-- **Boeing shows a 0.3% dividend yield.** It is the dividend on its
-  preferred shares, filed under the plain dividends tag. The store does
-  not hold the tag that would separate them.
 - **Not checked:** whether the stored facts match what the SEC, FINRA
   and the price providers published. That is the second-provider
   comparison on the Data page, which is a different check.
@@ -1275,16 +1272,42 @@ side panel, and as the tooltip on a dash in the table
   revenue 7%. Both were taken back out. A blank that says why is better
   than a figure that is wrong.
 
-**Dividends from the exchange's record.** A new build stage,
-`dividends`, reads what each common share was paid, by date, and each
-split, from the price provider. The screen reads dividend yield,
-payout, cover and five-year growth from it, and the year-ago test adds
-the dividends actually paid between its two dates. This is what fixes
-Boeing's preferred dividend at the source. It is switched on only once
-every company has been asked, so that a ranking never compares the
-record for some with the filings for others. The provider allows five
-calls a minute and in practice fewer: the first full run takes several
-hours.
+**Dividends from the exchange's record (on since 31 December).** A
+build stage, `dividends`, reads what each common share was paid, by
+date, and each split, from the price provider. Dividend yield, payout,
+cover and five-year growth read from it, and the year-ago test adds the
+dividends actually paid between its two dates.
+
+- *What it corrects.* The filing's dividends line is every dividend the
+  company paid, to anyone. Boeing's 0.3% yield was its preferred
+  dividend; it now reads 0 and "Pays no dividend". The same goes for the
+  preferred at State Street and Occidental, and the payments to minority
+  holders at Wynn and News Corp, which had roughly doubled their yields.
+  67 more companies have a payout ratio (0, where it was blank) and 63
+  more a five-year growth rate.
+- *It is not used blind.* Over the same twelve months, the record agrees
+  with the dividend per share the company files for 325 of the 349 that
+  file one. Where it is more than a tenth short, the record is set aside
+  and that company reads from its filings as before
+  (`engine._record_holds`). Eight are: Freeport and Ford (the record has
+  the base dividend and not the variable or supplemental one), BNY and
+  Vivmark (a ticker with someone else's history, or none), Brown-Forman
+  and Arch (nothing on the record), Honeywell (its 2026 share
+  consolidation is not on the record) and KeyCorp.
+- *KeyCorp is the one that is set aside wrongly.* Its latest 10-Q states
+  last year's nine-month dividend as $0.41 where its own earlier filing
+  said $0.615, so the filed twelve months come to five payments and the
+  record's four look short. Its yield reads 5.5% from the filing, which
+  includes the preferred; 4.6% is right.
+- *Specials.* A special dividend counts in the twelve months paid:
+  Costco's $30 makes its yield 3.4% and its payout 163%, which is what
+  happened. It does not count in growth. The provider labels some
+  specials and not others (T. Rowe Price's $3.00 in 2021 is on the
+  record as ordinary), so growth also drops any payment more than twice
+  the usual one that year.
+
+The provider allows five calls a minute and in practice fewer: a full
+run is several hours, and it resumes where it stopped.
 
 **Other sources that would add something.** Analyst estimates, for a
 forward PEG, which is what most people mean by PEG; that is licensed
@@ -1824,7 +1847,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 514 tests on the screen, no network, in the main suite. The
+- 519 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no
