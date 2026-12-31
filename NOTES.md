@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1381 tests, no network, about two minutes. Every fix below was
+1405 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1212,6 +1212,84 @@ flags, the growth the price needs): all of them. Nothing impossible in
   and the price providers published. That is the second-provider
   comparison on the Data page, which is a different check.
 
+## Every blank, and why (30 December 2026)
+
+You asked whether a missing figure could be worked out, with PEG and
+expectations gap as two examples. The question was put to every
+criterion for every company: 63,500 figures.
+
+- 8,810 are blank **by rule**: the criterion does not describe that
+  kind of company (a bank has no gross margin). Already said on screen.
+- 6,739 were blank with no reason given. Each was traced to the first
+  thing that left it without a value.
+
+**Filled: 548.** Three ways.
+
+- *A tag the screen did not read.* Receivables on a balance sheet that
+  is not split into current and long-term (BlackRock, Booking, Boston
+  Scientific: 34 companies got days sales outstanding). Cost of revenue
+  stated before depreciation (Ball, Casey's, Cognizant: 16 got a gross
+  margin). Pre-tax income filed only as its domestic and foreign halves
+  (BNY, Deckers, Illinois Tool Works). Xcel's revenue. A few more.
+- *Worked out from two figures that were on file.* Diluted EPS as net
+  income over diluted shares, for the companies that tag no EPS. Interest
+  cover from interest paid in cash where no interest expense line is
+  filed: 65 companies, Caterpillar among them.
+- *Read from one tag where it had been read from two.* See below.
+
+**Not filled, and now said: 6,196.** Every blank cell carries a
+sentence: on the Company page in place of the two bars, in the screen's
+side panel, and as the tooltip on a dash in the table
+(`asset_screener/why.py`).
+
+- About 2,240 because the company **has none of the thing**: "Pays no
+  dividend", "Carries no inventory", "Reports no research and
+  development spending", "Does not report a cost of revenue".
+- About 1,950 because **the number does not exist**: "Diluted EPS has
+  not grown over the period" (that is most blank PEGs), "Net income is
+  zero or negative", "Equity is under a twentieth of its assets, too
+  little to divide by", "Its debt cannot be read reliably from the tags
+  it files".
+- About 880 for **want of history**: "Fewer than 6 fiscal years of
+  revenue on file", "Recast after a spin-off or disposal; no rate is
+  given across it".
+- About 1,080 because the line is **not filed under a standard tag**.
+  This is the part that is a gap in the data. Capital expenditure is
+  the largest (432 cells): ConocoPhillips, Diamondback and Airbnb state
+  it under tags of their own, which the SEC's data feed does not carry.
+  Reading those would mean parsing each company's own filing.
+
+**Two things found on the way.**
+
+- *A regression that was live for a day.* The fix for Freeport's net
+  income (previous section) took a tag that only states the year over
+  one that has every quarter. That is right for Freeport and wrong for
+  Salesforce, whose $1.2bn annual-only tag is not its $3.6bn of
+  depreciation: its EV/EBITDA read 14.5 where 11.8 is right, and
+  McKesson's and Nasdaq's moved the same way. The rule is rewritten as
+  one function with the four companies that decide it written above it
+  (`fundamentals._trailing`), and each has a test.
+- *Tags that looked like fills and were not.* Payables stated together
+  with accrued liabilities moved Clorox's days payable by 45 in a year
+  in which nothing happened; a utility revenue tag moved NextEra's
+  revenue 7%. Both were taken back out. A blank that says why is better
+  than a figure that is wrong.
+
+**Dividends from the exchange's record.** A new build stage,
+`dividends`, reads what each common share was paid, by date, and each
+split, from the price provider. The screen reads dividend yield,
+payout, cover and five-year growth from it, and the year-ago test adds
+the dividends actually paid between its two dates. This is what fixes
+Boeing's preferred dividend at the source. It is switched on only once
+every company has been asked, so that a ranking never compares the
+record for some with the filings for others. The provider allows five
+calls a minute and in practice fewer: the first full run takes several
+hours.
+
+**Other sources that would add something.** Analyst estimates, for a
+forward PEG, which is what most people mean by PEG; that is licensed
+data. Each company's own filing, for the lines under its own tags.
+
 ## Deploys (30 December 2026)
 
 A push used to leave the live site half-updated: the entry file new,
@@ -1746,7 +1824,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 490 tests on the screen, no network, in the main suite. The
+- 514 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

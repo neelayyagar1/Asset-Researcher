@@ -51,6 +51,8 @@ _STALE_YEAR_DAYS = 460
 # A year whose figure a later filing moved by more than this was recast,
 # not corrected: a spin-off, a merger of entities, a new standard.
 _RESTATED = 0.05
+# Two tags within this of each other for the same year are the same line.
+_SAME_LINE = 0.03
 # A year's revenue restated by this much is a different company: a
 # spin-off or a disposal, recast for the years the next report shows.
 _RECAST = 0.10
@@ -662,30 +664,88 @@ def _trailing_twelve_months(
             if base is None or this_year is None or that_year is None:
                 continue
             per_tag[tag] = base + this_year - that_year
-        value = _pick(concept, per_tag)
-        # The tag the year itself is read from, where tags are taken in
-        # order. Freeport files its attributable profit for the year
-        # under one tag and for the quarters under another; the only tag
-        # with all three periods was profit before minority interests,
-        # and that is what its trailing net income was. Where the year's
-        # own tag does not run through the quarters, each period is read
-        # by the concept's own choice, as below.
-        leading = next((tag for tag in concept.tags if tag in bases), None)
-        if value is not None and (
-            concept.pick == "max" or leading is None or leading in per_tag
-        ):
-            return value, "TTM"
-        # No single tag carries all three periods. Cummins reports its
-        # year under one revenue tag and its quarters under another, and
-        # was held at last December's figures for that reason. Each
-        # period is then read by the same rule that reads an annual
-        # figure - the concept's own choice among the tags present.
-        parts = [_pick(concept, group) for group in (bases, this_years, that_years)]
-        if all(part is not None for part in parts):
-            return parts[0] + parts[1] - parts[2], "TTM"
+        value = _trailing(concept, per_tag, bases, this_years, that_years)
         if value is not None:
             return value, "TTM"
     return _annual_value(facts, concept, last_year), "FY"
+
+
+def _trailing(
+    concept: Concept,
+    per_tag: dict[str, float],
+    bases: dict[str, float],
+    this_years: dict[str, float],
+    that_years: dict[str, float],
+) -> float | None:
+    """One trailing figure from what each tag has of the three periods.
+
+    `per_tag` is the trailing figure of every tag that has all three:
+    the year, this year to date, and last year to the same date. The
+    others have some of them. Four companies decided what this does.
+
+    Salesforce files $1.2bn under the depletion tag once a year and its
+    real $3.6bn of depreciation and amortisation under the plain tag
+    every quarter. A tag with all three periods is believed over one
+    that only states the year, however the two are ordered.
+
+    Freeport files the year's attributable profit under one tag, the
+    quarters' under the line's first tag, and profit before minority
+    interests under a third that has every period. The quarters' tag
+    outranks the complete one, so the year is taken as the line reads
+    it and the part-years from the tag they share.
+
+    Cummins files its year under one revenue tag and its quarters under
+    another, and no tag is complete. Same reading.
+
+    Delta files its capital spending under one tag and a few hundred
+    million of "other productive assets" under a last-resort tag, and
+    in 2026 only the second has every period. A last-resort tag is the
+    line only where it agrees with the year as the line reads it.
+    """
+    if concept.pick == "max":
+        value = _pick(concept, per_tag)
+        if value is not None:
+            return value
+        both = {tag: 0 for tag in this_years if tag in that_years}
+        parts = [
+            _pick(concept, bases),
+            _pick(concept, {t: this_years[t] for t in both}),
+            _pick(concept, {t: that_years[t] for t in both}),
+        ]
+        return parts[0] + parts[1] - parts[2] if all(p is not None for p in parts) else None
+
+    def sized(value: float) -> float:
+        return abs(value) if concept.magnitude else value
+
+    order = {tag: rank for rank, tag in enumerate(concept.tags)}
+    whole = _pick_signed(concept, bases)
+    complete = min((t for t in per_tag if t in order), key=order.get, default=None)
+    paired = min(
+        (t for t in this_years if t in that_years and t in order),
+        key=order.get, default=None,
+    )
+    year_tag = min((t for t in bases if t in order), key=order.get, default=None)
+    if (
+        paired is not None and year_tag is not None and whole is not None
+        and (complete is None or (order[paired] < order[complete] and order[year_tag] < order[complete]))
+    ):
+        return sized(whole + this_years[paired] - that_years[paired])
+    if complete is not None:
+        # One class of holder's share is still not the company's
+        # (`_pick_main`): the whole line, where this is under half of it.
+        return sized(_pick_main(concept, per_tag))
+    # Only a last-resort tag is left.
+    for tag in concept.fallbacks:
+        same_line = tag not in bases or whole is None or (
+            abs(bases[tag] - whole) <= _SAME_LINE * abs(whole)
+        )
+        if not same_line:
+            continue
+        if tag in per_tag:
+            return sized(per_tag[tag])
+        if tag in this_years and tag in that_years and whole is not None:
+            return sized(whole + this_years[tag] - that_years[tag])
+    return None
 
 
 def _recast_between(

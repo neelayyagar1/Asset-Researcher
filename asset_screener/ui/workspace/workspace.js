@@ -342,9 +342,16 @@
     var d = pts.map(function (v, k) { return (k / (pts.length - 1) * W).toFixed(1) + "," + (H - 1 - (v - lo) / span * (H - 2)).toFixed(1); }).join(" ");
     return '<svg class="spark ' + (pts[pts.length - 1] >= pts[0] ? "up" : "dn") + '" viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" aria-hidden="true"><polyline points="' + d + '"/></svg>';
   }
+  /* Why a blank is blank. A dash alone cannot tell "its earnings fell"
+     from "it pays no dividend" from "the data does not reach". */
+  function whyBlank(ci, i) {
+    if (ctx.na[ci][i]) return "Does not describe this kind of company";
+    var w = D.why, at = w && w.at[ci] ? w.at[ci][i] : null;
+    return at == null ? "" : w.text[at];
+  }
   function cell(id, i, part, counted) {
     var ci = ctx.index[id], v = D.V[ci][i];
-    if (v == null) return '<td class="num c na" data-c="' + esc(id) + '"><span>' + (ctx.na[ci][i] ? "n/a" : "\u2014") + "</span></td>";
+    if (v == null) return '<td class="num c na" data-c="' + esc(id) + '" title="' + esc(whyBlank(ci, i)) + '"><span>' + (ctx.na[ci][i] ? "n/a" : "\u2014") + "</span></td>";
     return '<td class="num c" data-c="' + esc(id) + '" style="' + (counted ? tone(part) : "") + '"><span>' + fmt(v, D.crit[ci].unit) + "</span></td>";
   }
   function rowHtml(r, dirty) {
@@ -499,8 +506,9 @@
           : (S.combine === "weakest" && part === low ? "weakest" : "");
         return '<div class="drv" data-c="' + esc(p.criterion) + '"><div class="a"><span>' + esc(D.crit[ci].label) + "</span><b>" +
           (v == null ? (ctx.na[ci][r.i] ? "n/a" : "\u2014") : fmt(v, D.crit[ci].unit)) + "</b></div>" +
+          (v == null && whyBlank(ci, r.i) ? '<div class="b why"><span>' + esc(whyBlank(ci, r.i)) + "</span></div></div>" :
           '<div class="b"><span>' + (part == null ? "\u2014" : S.method === "zscore" ? scoreText(part) : part.toFixed(0) + "%") + '</span><span class="bar"><u style="width:' + (at == null ? 0 : at) +
-          "%;--tone:var(--" + hue((at == null ? 0 : at) >= 50) + ')"></u></span><span>' + right + "</span></div></div>"; }).join("") +
+          "%;--tone:var(--" + hue((at == null ? 0 : at) >= 50) + ')"></u></span><span>' + right + "</span></div></div>"); }).join("") +
       '<p class="note">' + (S.method === "zscore" ? "The number beside each bar is how far the company sits from the average of " : "The percentage beside each bar is the share of ") +
       (S.within_sector ? "its sector" : "all companies") + (S.method === "zscore" ? ", in standard deviations." : (short ? " it is more suspect than on that criterion." : " it beats on that criterion, whichever way is better.")) + " The tick marks the middle.</p>" +
       AnalysisView.dossier(an, { D: D, S: S, res: res, ctx: ctx, fmt: fmt }, r) + open;

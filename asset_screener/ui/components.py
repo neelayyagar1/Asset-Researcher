@@ -467,6 +467,15 @@ def profile_table(rows: list[dict]) -> str:
                 "of company</td></tr>"
             )
             continue
+        if r.get("why"):
+            # Blank, and said why: a dash alone cannot tell "its
+            # earnings fell" from "the data does not reach".
+            body.append(
+                f'<tr><td>{_t(r["label"])}{group}</td>'
+                f'<td class="num quiet">{fmt.MISSING}</td>'
+                f'<td class="quiet" colspan="2">{_t(r["why"])}</td></tr>'
+            )
+            continue
         tag = _WAY.get(r.get("better", ""), "")
         if r["neutral"]:
             tag += ' <span class="quiet">(position only)</span>'

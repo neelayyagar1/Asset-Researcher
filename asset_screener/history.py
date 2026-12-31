@@ -139,12 +139,19 @@ def year_ago(store: Store, library: Library, panel: Panel) -> dict | None:
     )
     returns: dict[str, float] = {}
     dividends: dict[str, float] = {}
+    record = store.dividend_record() if store.get_meta("dividends_built") else {}
     for ticker in tickers:
         bars = store.prices(ticker)
         before, after = _close_on(bars, start), _close_on(bars, end)
         if before and after:
             returns[ticker] = after / before - 1
-            paid = _dividend_yield(panel, ticker, before)
+            if ticker in record:
+                # What was actually paid on a share between the two days,
+                # from the exchange's record. Both it and the stored
+                # close are on today's share basis.
+                paid = sum(a for ex, a in record[ticker] if start < ex <= end) / before
+            else:
+                paid = _dividend_yield(panel, ticker, before)
             if paid:
                 # A screen that favours companies paying out their cash
                 # was marked down for every dollar of it they paid.

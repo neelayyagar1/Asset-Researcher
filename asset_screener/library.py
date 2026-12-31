@@ -53,6 +53,9 @@ SCALARS: dict[str, str] = {
     "insider_buyers_12m": "SEC Form 4",
     "insider_buyers_3m": "SEC Form 4",
     "insider_conviction": "SEC Form 4",
+    # What one common share was paid, from the exchange's own record.
+    "div_ps_12m": "Dividend record",
+    "div_ps_growth_5y": "Dividend record",
 }
 
 # Lines and derived items that say nothing of a bank or an insurer: its
@@ -142,6 +145,7 @@ def sources_of(criterion: Criterion, derived: dict[str, ast.Expression]) -> list
     order = [
         "SEC filings", "Quote", "SEC filing index",
         "SEC Form 4", "Price history", "FINRA short interest",
+        "Dividend record",
     ]
     return [s for s in order if s in sources]
 

@@ -320,6 +320,7 @@ th.hlc { box-shadow: inset 0 2px 0 var(--accent); }
 .drv .bar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px;
   background: var(--ink2); opacity: .5; }
 .drv .b span:last-child { min-width: 72px; text-align: right; }
+.drv .b.why { display: block; color: var(--ink2); font-size: var(--t1); line-height: 1.4; }
 .panel .note { margin-top: var(--s3); color: var(--ink2); font-size: var(--t1); line-height: 1.5; }
 .panel .go { margin-top: var(--s5); width: 100%; }
 .panel { box-shadow: -8px 0 16px -8px rgba(0, 0, 0, .1); }

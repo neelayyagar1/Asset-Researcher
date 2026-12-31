@@ -103,6 +103,20 @@ CREATE TABLE IF NOT EXISTS prices (
     volume REAL,
     PRIMARY KEY (ticker, date)
 );
+CREATE TABLE IF NOT EXISTS dividends (
+    ticker TEXT NOT NULL,
+    ex_date TEXT NOT NULL,
+    pay_date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ticker, ex_date, kind, amount)
+);
+CREATE TABLE IF NOT EXISTS splits (
+    ticker TEXT NOT NULL,
+    date TEXT NOT NULL,
+    ratio REAL NOT NULL,
+    PRIMARY KEY (ticker, date)
+);
 CREATE TABLE IF NOT EXISTS short_interest (
     ticker TEXT NOT NULL,
     settlement_date TEXT NOT NULL,
@@ -417,6 +431,61 @@ class Store:
                 rows,
             )
         return len(rows)
+
+    # The exchange's record of what each common share was paid, and of
+    # each split. A company the record was asked about and that has paid
+    # nothing is marked as asked, so "none" can be told from "not known".
+
+    def replace_dividends(
+        self, ticker: str, rows: Iterable[tuple[str, str, float, str]],
+        splits: Iterable[tuple[str, float]], asked: str,
+    ) -> None:
+        """(ex date, pay date, amount, kind) and (date, new shares per old)."""
+        with self.transaction() as db:
+            db.execute("DELETE FROM dividends WHERE ticker = ?", (ticker,))
+            db.execute("DELETE FROM splits WHERE ticker = ?", (ticker,))
+            db.executemany(
+                "INSERT OR REPLACE INTO dividends (ticker, ex_date, pay_date, amount, kind) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(ticker, ex, pay, amount, kind) for ex, pay, amount, kind in rows],
+            )
+            db.executemany(
+                "INSERT OR REPLACE INTO splits (ticker, date, ratio) VALUES (?, ?, ?)",
+                [(ticker, day, ratio) for day, ratio in splits],
+            )
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"dividends_asked:{ticker}", asked),
+            )
+
+    def dividend_record(self) -> dict[str, list[tuple[str, float]]]:
+        """ticker -> [(ex date, amount per share on TODAY's share basis)],
+        oldest first, for every company the record was asked about. A
+        company that has paid nothing is here with an empty list."""
+        asked = [
+            row["key"].split(":", 1)[1]
+            for row in self._db.execute(
+                "SELECT key FROM meta WHERE key LIKE 'dividends_asked:%'"
+            ).fetchall()
+        ]
+        splits: dict[str, list[tuple[str, float]]] = {}
+        for row in self._db.execute("SELECT ticker, date, ratio FROM splits").fetchall():
+            splits.setdefault(row["ticker"], []).append((row["date"], row["ratio"]))
+        out: dict[str, list[tuple[str, float]]] = {ticker: [] for ticker in asked}
+        for row in self._db.execute(
+            "SELECT ticker, ex_date, amount FROM dividends ORDER BY ticker, ex_date"
+        ).fetchall():
+            if row["ticker"] not in out:
+                continue
+            since = 1.0
+            for day, ratio in splits.get(row["ticker"], ()):
+                # A dividend that went ex before a split was paid on
+                # the old, fewer shares.
+                if day > row["ex_date"] and ratio > 0:
+                    since *= ratio
+            out[row["ticker"]].append((row["ex_date"], row["amount"] / since))
+        return out
 
     def prices(self, ticker: str) -> list[tuple[str, float]]:
         return [

@@ -70,6 +70,20 @@ def payload(panel, then: dict | None = None, notes: dict | None = None,
         "crit": criteria,
         "V": values,
     }
+    reasons = getattr(panel, "reasons", None) or {}
+    if reasons:
+        # Why each blank is blank. One list of sentences and, for each
+        # criterion, which company has which: a few thousand small
+        # numbers, not a few thousand sentences.
+        said: dict[str, int] = {}
+        at = []
+        for cid in panel.criteria:
+            held = reasons.get(cid, {})
+            at.append({
+                str(index[t]): said.setdefault(text, len(said))
+                for t, text in held.items() if t in index
+            })
+        out["why"] = {"text": list(said), "at": at}
     if then:
         out["then"] = {
             "as_of": then["as_of"], "end": then["end"],

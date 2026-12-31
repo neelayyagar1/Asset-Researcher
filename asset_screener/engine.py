@@ -81,6 +81,9 @@ class Panel:
     loaded: dict[str, bool] = field(default_factory=dict)
     # The named formulas every scope reads: derived items and criteria.
     definitions: dict[str, ast.Expression] = field(default_factory=dict)
+    # criterion id -> ticker -> why its figure is blank, in a sentence
+    # (asset_screener/why.py). Only for today's panel.
+    reasons: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def tickers(self) -> list[str]:
         return [c.ticker for c in self.companies]
@@ -153,6 +156,7 @@ class SessionPanel:
         self.criteria = ChainMap(self._own_criteria, base.criteria)
         self.not_applicable = ChainMap(self._own_skipped, base.not_applicable)
         self.from_year = ChainMap(self._own_yearly, base.from_year)
+        self.reasons = base.reasons
 
     def tickers(self) -> list[str]:
         return self.base.tickers()
@@ -434,6 +438,11 @@ def build_panel(
         references = store.reference_caps()
         price_scalars = market.price_scalars(store, tickers)
         short_scalars = market.short_scalars(store, tickers)
+    # The exchange's record of dividends, on today's share basis.
+    # Read only once the whole universe has been asked about: with some
+    # companies on the record and the rest on their filings, a ranking
+    # on dividend yield would be comparing two different measurements.
+    paid_record = store.dividend_record() if store.get_meta("dividends_built") else {}
     panel.loaded = {
         "quotes": bool(quotes),
         "reference": bool(references),
@@ -461,6 +470,12 @@ def build_panel(
                 later_splits(store.facts(company.cik), concepts, as_of) if historical else 1.0
             )
         scalars["reference_market_cap"] = references.get(company.ticker)
+        if company.ticker in paid_record:
+            # On the basis the price above is on: today's, or the day's.
+            basis = (
+                later_splits(store.facts(company.cik), concepts, as_of) if historical else 1.0
+            )
+            scalars.update(_dividend_scalars(paid_record[company.ticker], today, basis))
         scalars.update(_event_counts(
             store.filings(company.cik, as_of),
             store.get_meta(f"filings_from:{company.cik}"),
@@ -491,4 +506,52 @@ def build_panel(
 
     for criterion in library.criteria:
         panel.add_criterion(criterion)
+    if not historical:
+        for criterion in library.criteria:
+            panel.reasons[criterion.id] = {
+                ticker: why_blank(panel, criterion.id, ticker)
+                for ticker, value in panel.values[criterion.id].items()
+                if value is None and ticker not in panel.not_applicable[criterion.id]
+            }
     return panel
+
+
+def _dividend_scalars(
+    paid: list[tuple[str, float]], today: date, basis: float = 1.0
+) -> dict[str, float | None]:
+    """What a common share was paid in the last twelve months, and how
+    fast that has grown in five years. `paid` is (ex date, amount).
+
+    Zero, not blank, for a company in the record that has paid nothing:
+    "pays no dividend" is a fact about it. Growth needs a payment in
+    both windows.
+    """
+    def over(newest: int, oldest: int) -> float:
+        late = (today - timedelta(days=newest)).isoformat()
+        early = (today - timedelta(days=oldest)).isoformat()
+        return sum(amount for ex, amount in paid if early < ex <= late) * basis
+
+    now, then = over(0, 365), over(5 * 365, 6 * 365)
+    growth = (now / then) ** (1 / 5) - 1 if now > 0 and then > 0 else None
+    return {"div_ps_12m": now, "div_ps_growth_5y": growth}
+
+
+_LABELS: dict[str, str] = {}
+
+
+def why_blank(panel, criterion_id: str, ticker: str) -> str:
+    """Why this company has no figure for this criterion, in a sentence.
+    Works on the shared panel and on a session's view of it."""
+    from asset_screener import why
+
+    criterion = panel.criteria[criterion_id]
+    if criterion.tree is None:
+        return "Not in the file you uploaded"
+    if not _LABELS:
+        _LABELS.update({name: c.label for name, c in load_concepts().items()})
+    labels = {**_LABELS, **{cid: c.label for cid, c in panel.criteria.items()}}
+    scope = panel.scope_for(ticker) if hasattr(panel, "scope_for") else panel.views[ticker].scope
+    return why.say(
+        why.cause(scope, criterion.tree, scope._definitions, scope._raw, criterion_id),
+        labels,
+    )

@@ -38,12 +38,31 @@ derived:
   revenue: >-
     if_(revenue >= greatest(nz(operating_income), 0.5 * nz(net_income)), revenue, na())
   gross_profit: coalesce(gross_profit, revenue - cogs)
+  # Worked out where it is not filed. Nineteen companies tag no diluted
+  # EPS at all - Berkshire, Baker Hughes, Hershey - and every one of them
+  # files the profit and the share count it is the quotient of.
+  eps_diluted: coalesce(eps_diluted, net_income / pos(shares_diluted))
+  # The line itself, or its two halves from the tax note.
+  pretax_income: coalesce(pretax_income, pretax_domestic + pretax_foreign)
+  # What the debt cost. Apple and sixty-five others report no interest
+  # expense line - it is inside "other income" - and do report the cash
+  # they paid in interest, once a year. That is the cost, to within the
+  # timing of a coupon.
+  interest_cost: coalesce(interest_expense, fy(interest_paid))
   # The cash-flow line first. Where the filer breaks that line down by
   # class of holder and tags no total - most REITs, several utilities -
   # the dividends declared in the equity statement, and failing that the
   # per-share dividend times the shares. Without the fallbacks Simon
   # Property and Public Storage were reported as paying nothing.
-  dividends_paid: coalesce(dividends_paid, dividends_declared, dps * shares_now)
+  #
+  # Ahead of all of them, what the exchange records each common share as
+  # having been paid in the last twelve months, times the shares. The
+  # filed lines are every class of holder under the filer's own sign and
+  # unit: Boeing's preferred dividend read as a yield on its common
+  # stock, and Crown Castle's came out a quarter too large. The record
+  # exists only for now; a past year is still read from the filing.
+  dividends_paid: coalesce(div_ps_12m * shares_market, dividends_paid, dividends_declared, dps * shares_now)
+  dps: coalesce(div_ps_12m, dps)
   total_liabilities: coalesce(total_liabilities, liabilities_and_equity - total_equity)
   # Debt is filed several ways, and the wrong reading is worse than none.
   #
@@ -647,7 +666,7 @@ criteria:
     formula: nz(dividends_paid) / pos(market_cap)
     unit: pct
     better: higher
-    description: Trailing cash dividends paid over market capitalisation.
+    description: Cash dividends paid on the common stock in the last twelve months, over market capitalisation. From the exchange's record of what each share was paid; from the filings where there is no record.
   - id: buyback_yield
     label: Net buyback yield
     family: Capital returns
@@ -701,10 +720,10 @@ criteria:
   - id: dividend_growth_5y
     label: Dividend growth, 5-year
     family: Capital returns
-    formula: cagr(dps, 5)
+    formula: coalesce(div_ps_growth_5y, cagr(dps, 5))
     unit: pct
     better: higher
-    description: Compound annual growth in dividends per share over five fiscal years.
+    description: Compound annual growth in dividends per share over five years - the last twelve months against the same twelve months five years earlier, from the exchange's record of what each share was paid, or between fiscal years from the filings where there is no record.
   - id: dividend_increases_10y
     label: Dividend increases, last 10 years
     family: Capital returns
@@ -775,11 +794,11 @@ criteria:
   - id: interest_coverage
     label: Interest coverage
     family: Balance sheet
-    formula: ebit / pos(interest_expense)
+    formula: ebit / pos(interest_cost)
     unit: x
     better: higher
     not_for: [financial]
-    description: Trailing operating profit over interest expense. Not defined for a company that reports no interest expense.
+    description: Trailing operating profit over interest expense, or over the interest paid in cash last year where no expense line is filed. Not defined for a company that reports neither.
   - id: debt_to_equity
     label: Debt / Equity
     family: Balance sheet

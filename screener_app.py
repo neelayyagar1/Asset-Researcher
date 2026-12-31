@@ -29,7 +29,7 @@ from asset_screener import notes as notes_module
 from asset_screener import saved
 from asset_screener.concepts import load_concepts
 from asset_screener.describe import MAX_PER_SESSION, DescribeError, draft, system_prompt
-from asset_screener.engine import SessionPanel, build_panel
+from asset_screener.engine import SessionPanel, build_panel, why_blank
 from asset_screener.formula import FUNCTION_HELP, FormulaError, names_in, parse
 from asset_screener.library import (
     FAMILIES, SCALARS, load_library, make_criterion, sources_of,
@@ -107,7 +107,7 @@ if not gate_module.require(st, write, ui.gate(), ui.status):
 
 _STAGES = (
     "facts_built", "quotes_built", "prices_built", "short_interest_built",
-    "insiders_built", "reference_built", "audit_built",
+    "insiders_built", "reference_built", "audit_built", "dividends_built",
 )
 
 
@@ -142,6 +142,7 @@ def _load(path: str, version: str):
             for key in (
                 "facts_built", "quotes_built", "prices_built",
                 "short_interest_built", "insiders_built", "reference_built",
+                "dividends_built",
                 "market_cap_check", "audit_built",
             )
         }
@@ -976,6 +977,10 @@ def _profile_rows(ticker: str, family: str) -> list[dict]:
             "neutral": criterion.better == "neutral",
             "better": criterion.better,
             "not_applicable": skipped,
+            # A blank says why it is blank (asset_screener/why.py).
+            "why": "" if mine is not None or skipped else (
+                PANEL.reasons.get(cid, {}).get(ticker) or why_blank(PANEL, cid, ticker)
+            ),
         })
     return rows
 
@@ -2553,6 +2558,8 @@ def view_data() -> None:
         ("Prices and market value", "Finnhub, daily close", when("quotes_built", "quotes")),
         ("Returns, volatility, beta", "Massive, two years of daily prices",
          when("prices_built", "prices")),
+        ("Dividends and splits", "Massive, the exchange record of each payment",
+         fmt.day(str(META.get("dividends_built") or "")[:10]) or "Not loaded"),
         ("Short interest", "FINRA, twice a month",
          when("short_interest_built", "short_interest")),
         ("Insider buying and selling", "SEC Form 4, last twelve months",

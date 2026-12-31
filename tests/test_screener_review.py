@@ -21,6 +21,7 @@ from asset_screener import flags, history
 from asset_screener.engine import _next_report, build_panel
 from asset_screener.formula import Scope, parse
 from asset_screener.library import load_library
+from asset_screener.library import SCALARS
 from asset_screener.portfolio import parse_holdings, read_portfolio
 from asset_screener.scoring import Pick, Recipe, RecipeError, score
 from asset_screener.sectors import FINANCIAL_MODELS, statement_model_for
@@ -39,7 +40,8 @@ def evaluate(formula_id: str, data: dict, scalars: dict | None = None):
     scope = Scope(
         lambda name, mode, offset: data.get(name, {}).get((mode, offset)),
         set(BY_ID) | {n for n in data} | set(_concepts()),
-        scalars or {}, LIBRARY.derived,
+        # Every scalar is known and blank unless given, as in the panel.
+        {**{name: None for name in SCALARS}, **(scalars or {})}, LIBRARY.derived,
     )
     return scope.evaluate(BY_ID[formula_id].tree)
 

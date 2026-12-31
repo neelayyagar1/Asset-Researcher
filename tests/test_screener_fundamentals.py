@@ -642,3 +642,49 @@ def test_a_dividend_per_share_in_the_wrong_units_is_put_back():
              start="2026-01-01", form="10-Q"),
     ]
     assert resolve(rows, C, "1231").current("dps") == pytest.approx(0.88 + 0.66 - 0.66)
+
+
+def test_a_tag_with_every_period_is_believed_over_one_that_only_states_the_year():
+    """Salesforce files $1.2bn under the depletion tag once a year and
+    its real $3.6bn of depreciation and amortisation under the plain tag
+    every quarter. The fix for Freeport above, as first written, took
+    the annual-only tag for the year and Salesforce's EBITDA lost a
+    third; it was live for a day."""
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    rows += _quarters("depreciation_amortization", "DepreciationAndAmortization",
+                      3631, 2511, 2876, year_2024=3477)
+    rows += [
+        year_fact("depreciation_amortization", "DepreciationDepletionAndAmortization", 2024, 1000),
+        year_fact("depreciation_amortization", "DepreciationDepletionAndAmortization", 2025, 1200),
+    ]
+    assert resolve(rows, C, "1231").current("depreciation_amortization") == 3631 + 2876 - 2511
+
+
+def test_a_last_resort_tag_is_not_the_line_where_it_disagrees_with_the_year():
+    """Delta's capital spending is under one tag and a few hundred
+    million of "other productive assets" under a last-resort tag, and in
+    2026 only the second has every period. Its twelve months are not
+    Delta's capital spending; the year stands."""
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    other = "PaymentsToAcquireOtherProductiveAssets"
+    rows += _quarters("capex", other, 978, 680, 627, year_2024=900)
+    rows += [
+        year_fact("capex", "PaymentsToAcquireProductiveAssets", 2024, 4300),
+        year_fact("capex", "PaymentsToAcquireProductiveAssets", 2025, 4499),
+        fact("capex", "PaymentsToAcquireProductiveAssets", "2025-09-30", 3592,
+             start="2025-01-01", form="10-Q"),
+    ]
+    f = resolve(rows, C, "1231")
+    assert f.current("capex") == 4499 and f.basis["capex"] == "FY"
+    # ...and is the line where it is the only one a company files.
+    alone = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    alone += _quarters("capex", other, 100, 70, 90, year_2024=95)
+    assert resolve(alone, C, "1231").current("capex") == 100 + 90 - 70
+
+
+def test_the_whole_company_rule_holds_for_the_trailing_figure_too():
+    rows = _quarters("revenue", "Revenues", 1000, 700, 800, year_2024=900)
+    rows += _quarters("net_income", "NetIncomeLossAvailableToCommonStockholdersBasic",
+                      80, 60, 70, year_2024=75)
+    rows += _quarters("net_income", "ProfitLoss", 400, 290, 330, year_2024=380)
+    assert resolve(rows, C, "1231").current("net_income") == 400 + 330 - 290

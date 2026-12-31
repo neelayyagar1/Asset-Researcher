@@ -297,6 +297,141 @@ def fetch_daily_bars(
     return bars
 
 
+def _massive(path: str, params: dict, api_key: str, what: str) -> list[dict]:
+    try:
+        response = requests.get(
+            f"{MASSIVE_BASE}{path}", params=params,
+            headers={"Authorization": f"Bearer {api_key}"}, timeout=30,
+        )
+    except requests.RequestException as problem:
+        raise MarketDataError(f"{what} failed: {type(problem).__name__}") from None
+    if response.status_code == 429:
+        raise MarketDataError("rate limit")
+    if response.status_code in (401, 403):
+        raise MarketDataError(
+            "Massive rejected the API key. Check MASSIVE_API_KEY in .env."
+        )
+    if not response.ok:
+        raise MarketDataError(f"Massive returned {response.status_code} for {what}.")
+    return response.json().get("results") or []
+
+
+# Cash paid on a common share: regular and special. The provider's other
+# kinds are a fund's capital-gain distributions.
+_CASH_DIVIDENDS = ("CD", "SC")
+
+
+def fetch_dividends(ticker: str, since: date, api_key: str) -> list[tuple[str, str, float, str]]:
+    """(ex date, pay date, amount, kind) for each cash dividend, as paid
+    at the time - not adjusted for any later split."""
+    found = _massive(
+        "/v3/reference/dividends",
+        {"ticker": _exchange_symbol(ticker), "ex_dividend_date.gte": since.isoformat(),
+         "limit": 1000, "order": "asc", "sort": "ex_dividend_date"},
+        api_key, f"dividends for {ticker}",
+    )
+    return [
+        (row["ex_dividend_date"], row.get("pay_date") or "", float(row["cash_amount"]),
+         row.get("dividend_type") or "")
+        for row in found
+        if row.get("ex_dividend_date") and row.get("cash_amount")
+        and (row.get("dividend_type") or "CD") in _CASH_DIVIDENDS
+        and (row.get("currency") or "USD") == "USD"
+    ]
+
+
+def fetch_splits(ticker: str, since: date, api_key: str) -> list[tuple[str, float]]:
+    """(day, new shares per old share)."""
+    found = _massive(
+        "/v3/reference/splits",
+        {"ticker": _exchange_symbol(ticker), "execution_date.gte": since.isoformat(),
+         "limit": 1000},
+        api_key, f"splits for {ticker}",
+    )
+    return [
+        (row["execution_date"], float(row["split_to"]) / float(row["split_from"]))
+        for row in found
+        if row.get("execution_date") and row.get("split_from") and row.get("split_to")
+    ]
+
+
+DIVIDEND_YEARS = 7
+
+
+def build_dividends(
+    store: Store, universe: list[tuple[str, int]], force: bool = False,
+    split_since=None,
+) -> int:
+    """The exchange's record of dividends and splits, for each company.
+
+    Dividends were read from the filings alone, and a filing says what a
+    company paid in total, to every class of holder, under whatever sign
+    and unit the filer chose. Boeing's preferred dividend read as a yield
+    on its common stock; Crown Castle's came out a quarter too large;
+    Mosaic's was filed as 440,000 dollars a share. The exchange's record
+    is what one common share was paid, by date, and has none of those
+    faults. Where it is on file it is what the screen reads.
+
+    `split_since(ticker)` says whether the company's own filings show a
+    split in the years asked about. Only those are asked for their
+    splits: at five calls a minute, asking all five hundred doubles a
+    two-hour build to learn that most have had none.
+    """
+    api_key = os.environ.get("MASSIVE_API_KEY", "").strip()
+    if not api_key:
+        from dotenv import load_dotenv
+        from pathlib import Path
+
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+        api_key = os.environ.get("MASSIVE_API_KEY", "").strip()
+    if not api_key:
+        print("MASSIVE_API_KEY is not set; the dividend record stays empty.", flush=True)
+        return 1
+    today = date.today()
+    since = today - timedelta(days=DIVIDEND_YEARS * 366)
+    pause = 60.0 / MASSIVE_CALLS_PER_MINUTE + 0.5
+    failures = 0
+
+    def ask(fetch, ticker):
+        for attempt in range(3):
+            try:
+                return fetch(ticker, since, api_key)
+            except MarketDataError as problem:
+                if str(problem) == "rate limit" and attempt < 2:
+                    time.sleep(pause * 2)
+                    continue
+                print(f"{ticker}: {problem}", flush=True)
+                return None
+        return None
+
+    for index, (ticker, _) in enumerate(universe, 1):
+        # Asked within the week is asked: a dividend is declared weeks
+        # ahead of its ex date, and at this rate the whole universe is
+        # hours of calls. A build that is stopped picks up where it was.
+        asked = store.get_meta(f"dividends_asked:{ticker}")
+        if asked and asked >= (today - timedelta(days=6)).isoformat() and not force:
+            continue
+        paid = ask(fetch_dividends, ticker)
+        time.sleep(pause)
+        if paid is not None and (split_since is None or split_since(ticker)):
+            splits = ask(fetch_splits, ticker)
+            time.sleep(pause)
+        else:
+            splits = [] if paid is not None else None
+        if paid is None or splits is None:
+            failures += 1
+            if failures >= 5 and index <= 10:
+                print("Stopping: the first requests all failed.", flush=True)
+                return 1
+        else:
+            store.replace_dividends(ticker, paid, splits, today.isoformat())
+        if index % 25 == 0 or index == len(universe):
+            print(f"[{index}/{len(universe)}] dividends", flush=True)
+    store.set_meta("dividends_built", today.isoformat())
+    print(f"dividends: done, {failures} failures", flush=True)
+    return 1 if failures else 0
+
+
 def build_price_history(
     store: Store, universe: list[tuple[str, int]], force: bool = False
 ) -> int:

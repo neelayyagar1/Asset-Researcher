@@ -178,6 +178,25 @@ def stage_prices(store: Store, args) -> int:
     return build_price_history(store, _selected(args), force=args.force)
 
 
+def stage_dividends(store: Store, args) -> int:
+    from asset_screener.market import build_dividends
+
+    from asset_screener.fundamentals import _basis_changes
+    from asset_screener.market import DIVIDEND_YEARS
+
+    concepts = load_concepts()
+    ciks = {c.ticker: c.cik for c in store.companies()}
+    since = date.today().replace(year=date.today().year - DIVIDEND_YEARS - 1).isoformat()
+
+    def split_since(ticker: str) -> bool:
+        cik = ciks.get(ticker)
+        if cik is None:
+            return True
+        return any(when > since for when, _ in _basis_changes(store.facts(cik), concepts))
+
+    return build_dividends(store, _selected(args), force=args.force, split_since=split_since)
+
+
 def stage_short(store: Store, args) -> int:
     from asset_screener.market import build_short_interest
 
@@ -425,6 +444,7 @@ STAGES = {
     "facts": stage_facts,
     "quotes": stage_quotes,
     "prices": stage_prices,
+    "dividends": stage_dividends,
     "short": stage_short,
     "insiders": stage_insiders,
 }

@@ -58,8 +58,14 @@ items:
     # the larger read its revenue as halving in 2023, and its five-year
     # growth as minus twelve percent a year. Read only when the figure
     # without the tax is not filed.
+    #
+    # And a utility's own total, which is all Xcel files. As a tag among
+    # the others it was the largest for NextEra and Duke as well, and
+    # moved their revenue by 7% for no reason anyone could state; here
+    # it is read only for a filer with nothing else.
     fallbacks:
       - RevenueFromContractWithCustomerIncludingAssessedTax
+      - RegulatedAndUnregulatedOperatingRevenue
     # Lease income is the whole of a landlord's revenue and a sliver of
     # anyone else's. Norwegian Cruise Line tagged $173,000 of it in 2020
     # beside $1.28bn of revenue under the with-tax tag, and the fallback
@@ -75,6 +81,11 @@ items:
       - CostOfRevenue
       - CostOfGoodsAndServicesSold
       - CostOfGoodsSold
+    # Cost of revenue stated before depreciation, where that is the only
+    # one filed: Ball, Casey's, Cognizant, DoorDash and twenty more. A
+    # gross margin on it is a little high, and is a gross margin.
+    fallbacks:
+      - CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization
   gross_profit:
     label: Gross profit
     kind: flow
@@ -110,6 +121,7 @@ items:
       - InterestExpenseOperating
       - InterestExpenseDebt
       - InterestAndDebtExpense
+      - InterestExpenseBorrowings
   interest_paid:
     label: Interest paid
     kind: flow
@@ -125,6 +137,20 @@ items:
     tags:
       - IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest
       - IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments
+  # Sixteen companies file pre-tax income only as its two halves, in the
+  # tax note: BNY, Broadridge, Deckers, Illinois Tool Works. The line
+  # above is read first; the halves are added where it is absent
+  # (criteria.yaml).
+  pretax_domestic:
+    label: Income before taxes, domestic
+    kind: flow
+    unit: USD
+    tags: [IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic]
+  pretax_foreign:
+    label: Income before taxes, foreign
+    kind: flow
+    unit: USD
+    tags: [IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign]
   income_tax:
     label: Income tax expense
     kind: flow
@@ -151,6 +177,10 @@ items:
     tags:
       - EarningsPerShareDiluted
       - EarningsPerShareBasicAndDiluted
+    # Freeport, Exelon, Halliburton, Airbnb and four more tag only the
+    # per-share figure from continuing operations.
+    fallbacks:
+      - IncomeLossFromContinuingOperationsPerDilutedShare
   dps:
     label: Dividends per share
     kind: flow
@@ -193,6 +223,11 @@ items:
       # ones Asset Researcher resolves by model for the same companies:
       # 434 of 445 agreed, and five of the eleven that did not were this.
       - PaymentsToAcquireOtherPropertyPlantAndEquipment
+    # "Other" productive assets: the whole of the line for Roper, Twilio
+    # and Incyte, and a sliver beside it for Delta. Read only for a
+    # period in which nothing above is filed.
+    fallbacks:
+      - PaymentsToAcquireOtherProductiveAssets
   depreciation_amortization:
     label: Depreciation and amortization
     kind: flow
@@ -279,6 +314,7 @@ items:
       - CashAndCashEquivalentsAtCarryingValue
       - CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
       - Cash
+      - CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations
   short_term_investments:
     label: Short-term investments
     kind: stock
@@ -296,6 +332,12 @@ items:
     tags:
       - AccountsReceivableNetCurrent
       - ReceivablesNetCurrent
+      # A balance sheet not split into current and long-term states
+      # receivables without the word: BlackRock, Franklin, Broadridge
+      # and twenty-five more had no days sales outstanding for want of it.
+      - AccountsReceivableNet
+      - AccountsNotesAndLoansReceivableNetCurrent
+      - AccountsAndOtherReceivablesNetCurrent
   # Most filers state one total. Some state only what their trade calls
   # it: Nike holds nothing but finished goods and tags only those, and
   # with the total alone its inventory days were blank, as were 20
@@ -359,6 +401,13 @@ items:
     tags:
       - AccountsPayableCurrent
       - AccountsPayableTradeCurrent
+      - AccountsPayableCurrentAndNoncurrent
+      - AccountsPayableTradeCurrentAndNoncurrent
+    # NOT the tags that state payables together with accrued
+    # liabilities, though thirty companies file only those. Clorox files
+    # the plain line some quarters and the combined one others, and with
+    # both read its days payable moved by forty-five in a year in which
+    # nothing happened. A blank that says why is better than that.
   deferred_revenue:
     label: Deferred revenue, current
     kind: stock
@@ -486,7 +535,7 @@ items:
     label: Retained earnings
     kind: stock
     unit: USD
-    tags: [RetainedEarningsAccumulatedDeficit]
+    tags: [RetainedEarningsAccumulatedDeficit, RetainedEarningsUnappropriated]
   shares_outstanding:
     label: Shares outstanding
     kind: stock
