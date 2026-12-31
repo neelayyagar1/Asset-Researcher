@@ -85,6 +85,12 @@
     var m = event.data;
     if (!m || m.type !== "streamlit:render") return;
     var a = m.args || {};
+    /* The panel is several megabytes and this page is drawn again from
+       nothing each time the reader comes back to it. The host window
+       outlives it, so the panel is left there: coming back asks the
+       app for nothing and the list is on screen at once. */
+    if (!a.data && !D && a.version) { try { var kept = window.parent.__screenerPanel; if (kept && kept.version === a.version) a.data = kept.data; } catch (e) { /* another origin */ } }
+    else if (a.data) { try { window.parent.__screenerPanel = { version: a.version, data: a.data }; } catch (e) { /* another origin */ } }
     if (a.data && a.version !== version) {
       D = a.data; version = a.version; ctx = Scoring.context(D);
       SECTORS = uniq(D.companies.map(function (c) { return c.s; })).sort();
@@ -391,7 +397,7 @@
 
     [].forEach.call(document.querySelectorAll(".crit"), function (el, k) {
       var p = S.picks[k]; el.classList.toggle("off", !(p.weight > 0));
-      el.querySelector(".share").textContent = !dirOf(p) ? "shown, not counted" : p.weight > 0 && total ? Math.round(p.weight / total * 100) + "% of score" : "shown, not counted"; });
+      el.querySelector(".share").innerHTML = !dirOf(p) ? "shown, not counted" : p.weight > 0 && total ? Math.round(p.weight / total * 100) + "%<span> of score</span>" : "shown, not counted"; });
     [].forEach.call(document.querySelectorAll("#thead th[data-c]"), function (th) {
       var p = S.picks.filter(function (x) { return x.criterion === th.dataset.c; })[0]; if (!p) return;
       var d = dirOf(p);
@@ -441,7 +447,7 @@
     if (tab === "an") { drawAnalysis(); return; }
     if (tab === "out") {
       $("#obody").innerHTML = res.excluded.map(function (e) { var c = D.companies[e[0]];
-        return '<tr data-t="' + esc(c.t) + '"' + (c.t === sel ? ' class="sel"' : "") + '><td class="nm"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + '</span></td><td class="sec">' + esc(c.s) + "</td><td>" + esc(e[1]) + "</td></tr>"; }).join("") ||
+        return '<tr data-t="' + esc(c.t) + '"' + (c.t === sel ? ' class="sel"' : "") + '><td class="nm"><b>' + esc(c.t) + "</b><span>" + esc(c.n) + '</span></td><td class="sec">' + esc(c.s) + "</td><td>" + esc(/^Data for only 0% /.test(e[1]) ? "No figure for any criterion on this screen" : e[1]) + "</td></tr>"; }).join("") ||
         '<tr><td colspan="3">Every company is ranked.</td></tr>';
       return;
     }

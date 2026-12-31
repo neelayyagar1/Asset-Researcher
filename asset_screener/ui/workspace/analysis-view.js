@@ -120,12 +120,16 @@
         '" data-tip2="Ranked ' + q.rank + " of " + p.ranked + " a year ago, " + signed(q.ret) + ' since" r="' + (sel ? 5 : q.top ? 3.5 : 2.5) +
         '" style="transform:translate(' + X(q.rank).toFixed(1) + "px," + Y(q.ret).toFixed(1) + 'px)"/>';
       /* A name is not printed over another one. */
-      var crowded = taken.some(function (b) { return Math.abs(b[0] - X(q.rank)) < 44 && Math.abs(b[1] - Y(q.ret)) < 14; });
+      var flip = X(q.rank) > L + iw - 48;
+      /* Above the dot, or below it where above would leave the frame. */
+      var up = Y(q.ret) - 6 > T + 10;
+      /* The room the name itself takes, not the dot it belongs to: two
+         dots well apart can still print their names over each other
+         when one name runs left and the other right. */
+      var wide = q.t.length * 7.5 + 6, x0 = flip ? X(q.rank) - 7 - wide : X(q.rank) + 7, y0 = Y(q.ret) + (up ? -6 : 14);
+      var crowded = taken.some(function (b) { return x0 < b[1] && b[0] < x0 + wide && Math.abs(b[2] - y0) < 13; });
       if (sel || (named[q.t] && !crowded)) {
-        taken.push([X(q.rank), Y(q.ret)]);
-        var flip = X(q.rank) > L + iw - 48;
-        /* Above the dot, or below it where above would leave the frame. */
-        var up = Y(q.ret) - 6 > T + 10;
+        taken.push([x0, x0 + wide, y0]);
         names += '<text class="nm' + (sel ? " s" : "") + '" x="' + (X(q.rank) + (flip ? -7 : 7)).toFixed(1) + '" y="' + (Y(q.ret) + (up ? -6 : 14)).toFixed(1) + '" text-anchor="' + (flip ? "end" : "start") + '">' + esc(q.t) + "</text>";
       }
     });
@@ -161,13 +165,13 @@
         (p.ic != null && Math.abs(p.ic) > p.icBand ? (good(p.ic) ? "up" : "dn") : "flat") + '">' + corr(p.ic) + "<small>" + corr(p.inside.ic) + " within sectors</small></dd></div></dl>";
     var crit = "";
     if (p.criteria && p.criteria.length > 1) crit = '<div class="an-sub"><span class="label">Which criteria earned their weight</span><div class="rows ic">' +
-      '<div class="rowx head"><span class="nm">Criterion, as it stood a year ago</span><span class="fg">With return</span><span class="fg">Within sectors</span></div>' + p.criteria.map(function (c) {
+      '<div class="rowx hd"><span class="nm">Criterion, as it stood a year ago</span><span class="fg">With return</span><span class="fg">Within sectors</span></div>' + p.criteria.map(function (c) {
         var real = c.icInside != null && c.band != null && Math.abs(c.icInside) > c.band;
         return '<div class="rowx" data-c="' + esc(c.id) + '"><span class="nm" title="' + esc(c.label) + '">' + esc(c.label) + '<small>' + c.n + " companies</small></span><span class=\"fg\">" + corr(c.ic) +
           '</span><span class="fg ' + (real ? (good(c.icInside) ? "up" : "dn") : "flat") + '">' + corr(c.icInside) + (real ? "" : "<small>not different from 0</small>") + "</span></div>"; }).join("") + "</div></div>";
     var quarterly = "";
     if (a.periods) quarterly = '<div class="an-sub"><span class="label">Quarter by quarter</span><p class="lede"><b>' + a.periods.led + " of " + a.periods.names.length + "</b> " + plural(a.periods.names.length, "quarter", "quarters") +
-      " went the screen\u2019s way within sectors.</p><div class=\"rows ic\"><div class=\"rowx head\"><span class=\"nm\">Ranked on, followed to</span><span class=\"fg\">Against the list</span><span class=\"fg\">Within sectors</span></div>" +
+      " went the screen\u2019s way within sectors.</p><div class=\"rows ic\"><div class=\"rowx hd\"><span class=\"nm\">Ranked on, followed to</span><span class=\"fg\">Against the list</span><span class=\"fg\">Within sectors</span></div>" +
       a.periods.names.map(function (x) {
         return '<div class="rowx"><span class="nm">' + day(x.as_of) + " to " + day(x.end) + "<small>" + x.n + ' companies</small></span><span class="fg">' + points(x.gap) + '</span><span class="fg ' + (good(x.gapInside) ? "up" : "dn") + '">' + points(x.gapInside) + "</span></div>"; }).join("") + "</div></div>";
     var best = p.inside.sectors[0], worst = p.inside.sectors[p.inside.sectors.length - 1];
@@ -212,7 +216,7 @@
       : "No two criteria rank companies alike, and the score is not a familiar style under another name.";
     var bar = function (rho) { return '<span class="bar1 mid"><u class="' + (rho < 0 ? "neg" : "") + '" style="width:' + w(Math.abs(rho) / 2) + '"></u></span>'; };
     var left = o.twins.length ? '<div><h4><span>Criteria against each other</span><span>1 is the same ranking</span></h4><div class="rows">' + o.twins.slice(0, 6).map(function (t) {
-      return '<div class="rowx"><span class="nm" title="' + esc(t.la + " and " + t.lb) + '">' + esc(t.la) + " \u00b7 " + esc(t.lb) + "</span>" + bar(t.rho) + '<span class="fg">' + corr(t.rho) + "</span></div>"; }).join("") + "</div></div>" : "<div></div>";
+      return '<div class="rowx"><span class="nm" title="' + esc(t.la + " and " + t.lb) + '">' + esc(t.la) + "<small>" + esc(t.lb) + "</small></span>" + bar(t.rho) + '<span class="fg">' + corr(t.rho) + "</span></div>"; }).join("") + "</div></div>" : "<div></div>";
     var right = o.styles.length ? '<div><h4><span>The score against familiar styles</span><span>1 is the same ranking</span></h4><div class="rows">' + o.styles.map(function (t) {
       return '<div class="rowx" data-c="' + esc(t.id) + '"><span class="nm">' + esc(t.name) + (t.own ? "<small>in this screen</small>" : "") + "</span>" + bar(t.rho) + '<span class="fg">' + corr(t.rho) + "</span></div>"; }).join("") + "</div></div>" : "<div></div>";
     return section("sec-overlap", "Is this several signals or one?", finding, '<div class="mv">' + left + right + "</div>",
@@ -292,7 +296,9 @@
     var row = function (x, positioned) {
       var flags = x.flags.filter(function (f) { return (f.kind === "shorts" || f.kind === "price" || f.kind === "insiders") === positioned; });
       return who(env, x.t, x.i, '<span class="chips">' + flags.map(function (f) {
-        return '<span class="chip2" title="' + esc(name(env, f.id)) + '"><i>' + KIND[f.kind] + "</i>" + esc(flagText(env, f)) + "</span>"; }).join("") + "</span>", "c2 tall"); };
+        /* Under "Marks on the accounts" a label saying "the accounts"
+           on every mark only took the room the company's name needed. */
+        return '<span class="chip2" title="' + esc(name(env, f.id)) + '">' + (f.kind === "accounts" ? "" : "<i>" + KIND[f.kind] + "</i>") + esc(flagText(env, f)) + "</span>"; }).join("") + "</span>", "c2 tall"); };
     var block = function (title, items, positioned, none) {
       return '<div><h4><span>' + title + "</span><span>" + items.length + " of " + g.n + "</span></h4>" + (items.length ? items.map(function (x) { return row(x, positioned); }).join("") : "<p>" + none + "</p>") + "</div>"; };
     var finding = g.names.length ? g.positioned.length + " of the top " + g.n + " " + plural(g.positioned.length, "has", "have") + " someone positioned against " + plural(g.positioned.length, "it", "them") + ", and " +

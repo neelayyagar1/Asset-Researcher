@@ -887,6 +887,12 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
    reopens a collapsed sidebar lives inside it, and hiding the toolbar left
    the sidebar unrecoverable once closed. */
 header[data-testid="stHeader"] { background: transparent; }
+/* Streamlit dims the whole page to a third when a run takes longer
+   than half a second and snaps it back, and shows a grey shimmering
+   box where a control is about to be. Both read as a flicker on a page
+   that is redrawn on every click; neither is drawn here. */
+[data-stale="true"] { opacity: 1 !important; transition: none !important; }
+[data-testid="stSkeleton"] { visibility: hidden !important; animation: none !important; }
 /* The deploy button survived the testid rule on this build, so it is
    hidden by its own wrapper too. It offers a reader a Streamlit action
    that has nothing to do with the product. */

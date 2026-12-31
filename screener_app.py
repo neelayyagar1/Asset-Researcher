@@ -254,12 +254,23 @@ if not DB_PATH.exists():
 
 # The first visitor after a restart waits while every filing is read.
 # They are told so, in the middle of the page, and it clears when done.
-_waiting = st.empty()
-_waiting.markdown(ui.loading(), unsafe_allow_html=True)
-BASE, META, THEN, CHARTS = _load(str(DB_PATH), _data_version(str(DB_PATH)))
-PERIODS = _quarters(str(DB_PATH), _data_version(str(DB_PATH)), BASE)
+#
+# Only then. The notice used to be drawn and cleared on every run of the
+# script, which is every click: a block with a third of the window above
+# it appeared at the top of the page and went again, and the whole page
+# jumped under it. That was the flicker between tabs.
+_VERSION = _data_version(str(DB_PATH))
+_read = _jobs().setdefault("read", set())
+_waiting = None
+if _VERSION not in _read:
+    _waiting = st.empty()
+    _waiting.markdown(ui.loading(), unsafe_allow_html=True)
+BASE, META, THEN, CHARTS = _load(str(DB_PATH), _VERSION)
+PERIODS = _quarters(str(DB_PATH), _VERSION, BASE)
 NOTES = _research_notes(tuple(BASE.tickers()))
-_waiting.empty()
+if _waiting is not None:
+    _waiting.empty()
+    _read.add(_VERSION)
 if not BASE.companies:
     write(ui.status(
         "warning", "No data", "The data store holds no companies.",
@@ -1464,7 +1475,8 @@ def view_company() -> None:
          if filed_now("ebit") is not None and _describes(ticker, "ebit") else ""),
         ("Diluted EPS, trailing",
          (f"${filed_now('eps_diluted'):,.2f}".replace("$-", "\u2212$") if filed_now("eps_diluted") is not None else fmt.MISSING),
-         f"P/E {fmt.value(held('pe'), 'x')}" if held("pe") is not None else ""),
+         f"P/E {fmt.value(held('pe'), 'x')}"
+         if held("pe") is not None and filed_now("eps_diluted") is not None else ""),
     ]))
     write(ui.stats([
         ("Industry", industry or company.sector,
@@ -1540,7 +1552,8 @@ def view_company() -> None:
         st.session_state["stands_for"] = ticker
         st.session_state["stands_basis"] = bases[1] if own_kind else bases[0]
     write(ui.rule())
-    title, pick = st.columns([3, 1.4], vertical_alignment="bottom")
+    with st.container(key="stands_bar"):
+        title, pick = st.columns([3, 1.4], vertical_alignment="bottom")
     with pick:
         basis = st.segmented_control(
             "Compared with", bases, key="stands_basis", label_visibility="collapsed",
@@ -2175,7 +2188,7 @@ def view_criteria() -> None:
     counts = {"All": len(PANEL.criteria)}
     for criterion in PANEL.criteria.values():
         counts[criterion.family] = counts.get(criterion.family, 0) + 1
-    left, right = st.columns([1, 4.6], gap="large")
+    left, right = st.columns([1.3, 4.6], gap="large")
     family = left.radio(
         "Group", ["All"] + _family_names(), key="lib_family",
         format_func=lambda f: f"{f}  {counts.get(f, 0)}",

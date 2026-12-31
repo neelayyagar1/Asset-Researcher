@@ -23,6 +23,22 @@
     host.__screenerListens = true;
     host.addEventListener("popstate", function () { if (host.__screenerMoved) host.__screenerMoved(); });
   }
+  /* The site is light. Until the browser has connected, Streamlit paints
+     the theme it remembers for this address, and it remembers "System":
+     on a computer set to dark every page load began near-black. This
+     writes "Light" where that memory is kept, and again on the way out,
+     because Streamlit puts "System" back while it runs. (app.py does
+     the same for the pages that are not the Screener's.) */
+  try {
+    var themeKey = "stActiveTheme-" + host.location.pathname + "-v2";
+    var keepLight = function () { try { host.localStorage.setItem(themeKey, JSON.stringify("Light")); } catch (e) {} };
+    keepLight(); setTimeout(keepLight, 1500);
+    if (!host.__staysLight) {
+      host.__staysLight = true;
+      host.addEventListener("pagehide", keepLight);
+      host.addEventListener("beforeunload", keepLight);
+    }
+  } catch (e) { /* another origin */ }
   post("streamlit:componentReady", { apiVersion: 1 });
   post("streamlit:setFrameHeight", { height: 0 });
 })();

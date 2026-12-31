@@ -248,7 +248,53 @@ def _gate() -> bool:
             st.session_state["gate_attempts"] = attempts + 1
             st.session_state["gate_last"] = time.monotonic()
             write(ui.shell_status("error", "Refused", "That passphrase is not right."))
+    _stay_light()
     return False
+
+
+_STAY_LIGHT = r"""
+(function () {
+  try {
+    var host = window.parent;
+    var key = "stActiveTheme-" + host.location.pathname + "-v2";
+    var keep = function () {
+      try { host.localStorage.setItem(key, JSON.stringify("Light")); } catch (e) {}
+    };
+    keep(); setTimeout(keep, 1500);
+    if (!host.__staysLight) {
+      host.__staysLight = true;
+      host.addEventListener("pagehide", keep);
+      host.addEventListener("beforeunload", keep);
+    }
+  } catch (e) {}
+})();
+"""
+
+
+def _stay_light() -> None:
+    """Keep the browser from painting this site dark for a moment on
+    every page load.
+
+    The site is light and says so (.streamlit/config.toml), but the
+    browser only learns that once it has connected. Until then Streamlit
+    paints the theme it remembers for this address, and what it
+    remembers is "System": on a computer set to dark that is a
+    near-black page, replaced a fraction of a second later by the light
+    one. Each link between pages is a page load, so the site flashed
+    black on every one of them. Measured in a browser set to dark: black
+    at 0.14s, the site's own ground at 0.28s.
+
+    This writes "Light" where Streamlit keeps that memory - the same
+    thing its own settings menu writes when a reader picks Light - and
+    writes it again as the page is left, because Streamlit puts "System"
+    back while it runs. The first page of a first visit is still painted
+    before any of this exists; every load after it starts light.
+
+    The key carries Streamlit's own version number and this is pinned to
+    the version in requirements.txt. If a later version renames it, this
+    writes a key nothing reads and the flash returns; nothing breaks.
+    """
+    components.html(f"<script>{_STAY_LIGHT}</script>", height=0)
 
 
 def _product() -> str:
@@ -299,7 +345,8 @@ if PRODUCT == "screener" and _already_in():
     st.stop()
 
 st.set_page_config(
-    page_title="Asset Researcher",
+    # The site's first two screens belong to neither product.
+    page_title="Asset Researcher" if PRODUCT else "Asset Projects",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -367,6 +414,7 @@ if not PRODUCT:
     # with the product in its address: a product can be bookmarked and
     # sent, and Back from either returns here.
     write(door.markup(_unlock_token()))
+    _stay_light()
     st.stop()
 
 
@@ -857,6 +905,7 @@ def _drop_nav() -> None:
 # and below the definition, which is where it has to be in a module that
 # executes top to bottom.
 _back_bridge()
+_stay_light()
 # The reading screen rebuilds the index a moment later; every other
 # screen is telling the page it has no sections.
 if st.session_state.get("view") != "samples":

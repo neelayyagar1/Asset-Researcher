@@ -985,8 +985,7 @@ def gate() -> str:
     """
     return _one_line(
         '<div class="ar-gate"><span class="brand"><i></i></span>'
-        "<h1>Asset Researcher</h1>"
-        "<p>Enter the passphrase you were sent.</p></div>"
+        "<h1>Please sign in</h1></div>"
     )
 
 

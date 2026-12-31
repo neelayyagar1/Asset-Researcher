@@ -190,3 +190,41 @@ def test_an_archive_cannot_write_outside_its_folder(tmp_path):
     bundle.unpack(blob, "k", folder)
     written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
     assert written == ["in/here/screener.db"]
+
+
+def test_both_halves_of_the_door_are_set_in_the_sign_in_screens_type():
+    """The first two screens of the site read as one place. Each half
+    used to wear its own product's type, and side by side that looked
+    like two sites."""
+    css = door.CSS
+    assert "Newsreader" in css and "Public Sans" in css
+    assert "Space Grotesk" not in css and "Inter" not in css
+
+
+def test_pointing_at_a_half_moves_it_without_laying_the_page_out_again():
+    """An animated width is laid out again on every frame and stuttered.
+    The halves move by transform, which is not."""
+    css = door.CSS
+    assert "flex-grow" not in css
+    assert "translate3d" in css and "will-change: transform" in css
+    assert "blur(" not in css, "the pictures are blurred in the file, not on the page"
+
+
+def test_the_sign_in_screen_asks_to_sign_in_and_names_no_product():
+    from asset_researcher.ui import components as researcher
+    from asset_screener.ui import components as screener
+
+    for gate in (researcher.gate(), screener.gate()):
+        assert "Please sign in" in gate
+        assert "Asset Researcher" not in gate and "Asset Screener" not in gate
+        assert "passphrase you were sent" not in gate
+
+
+def test_neither_product_dims_the_page_while_it_redraws():
+    """Streamlit fades the whole page to a third during a run and snaps
+    it back. On pages redrawn on every click that was a flicker."""
+    from asset_researcher.ui import theme as researcher
+    from asset_screener.ui import theme as screener
+
+    for sheet in (researcher.stylesheet(), screener.stylesheet()):
+        assert '[data-stale="true"] { opacity: 1 !important' in sheet

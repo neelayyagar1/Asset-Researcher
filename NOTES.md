@@ -452,7 +452,7 @@ ask.
 
 ## The suite
 
-1367 tests, no network, about two minutes. Every fix below was
+1372 tests, no network, about two minutes. Every fix below was
 written as a failing test first, and the failure was watched before the
 fix was written.
 
@@ -1095,8 +1095,63 @@ Researcher's site. One link, one passphrase.
   restart. After a data refresh, run
   `python scripts/pack-screener-data.py` and commit the file. Each
   commit of it adds 48 MB to the repository's history for good.
-- **Not decided.** The gate still says "Asset Researcher". A name for
-  the site as a whole is yours to choose.
+- **The sign-in screen** says "Please sign in" and names neither
+  product. The browser tab says "Asset Projects" until a product is
+  open.
+
+## The last pass before it went out (30 December 2026)
+
+Your notes after the first look at the live site, and what was done.
+
+- **The split screen.** The halves moved by animating their width,
+  which the browser lays out again on every frame, over a blurred
+  picture; that was the stutter. They now slide, in a quarter of a
+  second, without any layout. Both halves are set in the sign-in
+  screen's type. The Screener's line no longer mentions 500 companies.
+- **The flicker had three causes.**
+  - The Screener drew its "Reading the filings" notice and cleared it
+    on every click. It has a third of the window above it, so the page
+    jumped down and back each time. It is now drawn only on the first
+    read of the data.
+  - This computer is set to dark. Until the browser has connected,
+    Streamlit paints the theme it remembers, which was "System": every
+    page load began near-black, then went grey, then white. The site
+    now writes "Light" where Streamlit keeps that memory
+    (`app.py:_stay_light`, and the Screener's address page). Measured
+    in a dark browser: the first page of a first visit still starts
+    dark, every load after it starts light. Removing that first one
+    would mean editing Streamlit's own page, which was not done.
+  - Streamlit dims the page to a third during a redraw and shows grey
+    placeholder boxes. Neither is drawn now, in either product.
+  - Coming back to a screen from a company asked the app for the whole
+    panel again (several megabytes). The browser keeps it now.
+- **The display sweep.** A script opened every page at four window
+  widths (1100, 1280, 1440, 1920) and checked for text that is squeezed,
+  cut off, covered or spilling; three reviewers then read the pictures.
+  What they found and what was fixed:
+  - Analysis, "What stands against the top names": a company with two
+    flags lost its name (your screenshot). Flags now stack at the right
+    and the name keeps its room.
+  - Analysis: the two small tables' heading rows were inset from their
+    columns, because their class name was also the page header's.
+  - Analysis: rank figures zigzagged down "New to the top 25"; a pair
+    of criteria was cut to its first name; the caption "price has not
+    followed" ran out of its row; chart names printed over each other.
+  - A screen's name was cut short at 1440 with half the row empty.
+  - The colour key on a short screen was the wrong way round.
+  - The list of example screens showed five of seven with no sign of
+    more.
+  - Company page: the question cards went three across and wrapped a
+    word a line (now two across); the rule above "Where it stands"
+    stopped short; the price chart stopped short of the page; the
+    filings list was indented; a long term ran into its text.
+  - The closing rule was wider than the page; the top bar's last link
+    stopped short of it.
+  - At a narrow window: the filter controls ran past the rail, and the
+    not-ranked reasons touched their row lines.
+- **Not changed, and why.** The sign-in screen's two vertical rules are
+  the Researcher's page frame and were left. Chart labels can still sit
+  close to a dot that is not theirs.
 
 ## The user panel (24 December 2026)
 
@@ -1619,7 +1674,7 @@ twelve seconds for a hundred minutes. It is keyed on the build stamps.
 
 Verified, and how:
 
-- 483 tests on the screen, no network, in the main suite. The
+- 484 tests on the screen, no network, in the main suite. The
   arithmetic tests run on companies written out by hand, so an expected
   figure can be checked by reading the test.
 - The whole pipeline was run on live SEC data for 503 companies with no

@@ -120,8 +120,7 @@ def loading() -> str:
 
 def gate() -> str:
     return _one_line(
-        '<div class="as-gate"><h1>Asset Screener</h1>'
-        "<p>Enter the passphrase you were sent.</p></div>"
+        '<div class="as-gate"><h1>Please sign in</h1></div>'
     )
 
 

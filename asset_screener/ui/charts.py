@@ -253,7 +253,9 @@ def price_line(closes: list[float], title: str) -> str:
     on the axis. No grid: the shape is the whole message."""
     if len(closes) < 2:
         return ""
-    width, height, left, right, top, bottom = 720, 150, 8, 64, 10, 10
+    # Drawn at the page's own width, so its figures are the size of the
+    # text around them. At 720 it was stretched to fit and they were not.
+    width, height, left, right, top, bottom = 1136, 190, 0, 64, 10, 10
     low, high = min(closes), max(closes)
     span = (high - low) or 1.0
     step = (width - left - right) / (len(closes) - 1)

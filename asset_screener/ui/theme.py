@@ -144,6 +144,11 @@ a.as-brand, a.as-brand:hover, a.as-brand:visited { color: var(--ink); text-decor
   box-shadow: inset 0 -2px 0 var(--ink); }
 .st-key-topbar .stButton button { border: 0; background: none; min-height: 32px;
   color: var(--ink2); padding: 0 var(--s2); }
+/* The last thing in the bar ends where the page's content ends. */
+.st-key-topbar [data-testid="stColumn"]:last-child .stButton { display: flex; justify-content: flex-end; }
+.st-key-topbar [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] { align-items: flex-end; }
+.st-key-topbar [data-testid="stColumn"]:last-child .stButton button { flex: none; white-space: nowrap; width: max-content; min-width: max-content; margin-right: calc(-1 * var(--s2)); }
+.st-key-topbar [data-testid="stColumn"]:last-child .stButton button p { white-space: nowrap; overflow: visible; }
 .st-key-topbar .stButton button:hover { color: var(--ink); background: var(--surface); }
 
 .as-head { display: flex; align-items: flex-end; justify-content: space-between;
@@ -164,9 +169,10 @@ a.as-brand, a.as-brand:hover, a.as-brand:visited { color: var(--ink); text-decor
 .as-note { font-size: var(--t2); color: var(--ink2); line-height: 1.5;
   max-width: 72ch; margin: 0; }
 .as-note b { color: var(--ink); font-weight: 500; }
-.as-note code, .as-ref code, .as-ref dt { font-family: var(--ui); font-size: var(--t2);
+.as-note code, .as-ref code { font-family: var(--ui); font-size: var(--t2);
   background: var(--surface); border-radius: var(--r-field); padding: 1px 5px;
   color: var(--ink); }
+.as-ref dt { color: var(--ink); font-weight: 500; }
 .as-sub, .as-quiet, .as-share { font-size: var(--t2); color: var(--ink2); }
 .as-figtitle { font-size: var(--t2); font-weight: 600; margin-bottom: var(--s2); }
 .as-empty { padding: var(--s5) 0; color: var(--ink2); font-size: var(--t3);
@@ -181,8 +187,9 @@ a.as-brand, a.as-brand:hover, a.as-brand:visited { color: var(--ink); text-decor
 .as-status.ok b { color: var(--good); }
 .as-status.warn b { color: var(--warn); }
 .as-status.bad b { color: var(--bad); }
-.as-close { max-width: var(--col); width: 100%; margin: var(--s7) auto 0;
-  padding: var(--s4) var(--s6) 0; border-top: 1px solid var(--line);
+.as-close { max-width: calc(var(--col) - 2 * var(--s6));
+  width: calc(100% - 2 * var(--s6)); margin: var(--s7) auto 0;
+  padding: var(--s4) 0 0; border-top: 1px solid var(--line);
   font-size: var(--t1); color: var(--ink2); display: flex;
   justify-content: space-between; gap: var(--s5); }
 
@@ -293,6 +300,8 @@ textarea[aria-label="Holdings"], textarea[aria-label="Formula"] {
 .st-key-compare_bar [data-testid="stColumn"]:last-child [data-testid="stButtonGroup"] {
   justify-content: flex-end; }
 .st-key-compare_bar { margin-bottom: var(--s2); }
+.st-key-stands_bar [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
+  align-items: flex-end; }
 
 /* A choice between a few things: quiet cells, the chosen one in black. */
 [data-testid="stButtonGroup"] button { font-family: var(--ui);
@@ -357,6 +366,14 @@ iframe[title*="screen_workspace"] { display: block; width: 100%;
   padding-bottom: 0; }
 [data-testid="stElementContainer"]:has(iframe[title*="screen_workspace"]) {
   width: 100%; }
+
+/* Streamlit dims everything on the page to a third while the script
+   runs longer than half a second, then snaps it back. On a page that
+   is redrawn whole on every click that is a flicker, not a signal. */
+[data-stale="true"] { opacity: 1 !important; transition: none !important; }
+/* The grey shimmering box Streamlit shows for a tenth of a second
+   where a control is about to be. It keeps its room; it is not drawn. */
+[data-testid="stSkeleton"] { visibility: hidden !important; animation: none !important; }
 
 .as-loading { max-width: 320px; margin: 30vh auto 0; text-align: center; }
 .as-loading b { display: block; font-family: var(--display);
@@ -496,8 +513,13 @@ table.as-compare td.c span { position: relative; }
   max-width: 46ch; line-height: 1.35; }
 .as-cap { margin: var(--s4) 0 0 !important; color: var(--ink2); font-size: var(--t1);
   line-height: 1.5; max-width: 64ch; text-wrap: pretty; }
-.as-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+/* Two across, never three: at three a card is a third of the page and
+   its figures wrap to a word a line. A card left over on its own row
+   takes the row. */
+.as-blocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s7); }
+.as-blocks > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+@media (max-width: 820px) { .as-blocks { grid-template-columns: minmax(0, 1fr); } }
 .as-railhead { display: flex; justify-content: space-between; align-items: baseline;
   gap: var(--s3); }
 [data-testid="stAppViewContainer"] .as-railhead h2 { font-size: var(--t3);
@@ -520,7 +542,7 @@ table.as-compare td.c span { position: relative; }
 .as-families i u.good { background: var(--good); }
 .as-families i u.bad { background: var(--bad); }
 
-.as-standouts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s6);
+.as-standouts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s7);
   margin-top: var(--s4); }
 [data-testid="stAppViewContainer"] .as-standouts h3 { margin: 0 0 var(--s2); }
 .as-standouts ul { list-style: none; margin: 0; padding: 0;
@@ -545,12 +567,16 @@ table.as-compare td.c span { position: relative; }
 .as-stat .n { font-size: var(--t1); color: var(--ink2); margin-top: 1px; }
 
 .as-ref { font-size: var(--t2); color: var(--ink2); line-height: 1.5; margin: 0; }
-.as-ref dt { float: left; clear: left; }
-.as-ref dd { margin: 0 0 var(--s2) 200px; }
+/* A term and what it means, side by side. The terms' column is as
+   wide as the longest of them: at a fixed 200px a long one ran into
+   the text beside it. */
+.as-ref { display: grid; grid-template-columns: fit-content(46%) minmax(0, 1fr);
+  gap: var(--s2) var(--s5); align-items: baseline; }
+.as-ref dd { margin: 0; }
 
 /* -------------------------------------------------------------- charts */
 .as-figure { margin: 0; max-width: 560px; }
-.as-figure.wide { max-width: 980px; }
+.as-figure.wide { max-width: none; }
 .as-figure figcaption { font-size: var(--t1); color: var(--ink2);
   margin-top: var(--s1); line-height: 1.5; max-width: 64ch; }
 svg.as-chart { width: 100%; height: auto; display: block; }
@@ -560,6 +586,8 @@ svg.as-chart .bar.good { fill: var(--good); }
 svg.as-chart .bar.bad { fill: var(--bad); }
 .as-quote { margin: 0; line-height: 1.5; text-wrap: pretty; }
 .as-links { list-style: none; margin: 0; padding: 0; }
+[data-testid="stAppViewContainer"] .as-links,
+[data-testid="stAppViewContainer"] .as-links li { margin-left: 0; padding-left: 0; }
 .as-links li { display: flex; justify-content: space-between; gap: var(--s4);
   padding: var(--s2) 0; border-top: 1px solid var(--line); }
 .as-links a { color: var(--accent); text-decoration: none; }
@@ -604,8 +632,8 @@ svg.as-chart .dot.hot { fill: var(--accent); opacity: 1; }
   .st-key-pf_main { padding: var(--s5) var(--s4) var(--s6); }
   .st-key-page { padding: var(--s5) var(--s4) 0; }
   .as-families { grid-template-columns: repeat(2, 1fr); }
-  .as-ref dt { float: none; }
-  .as-ref dd { margin-left: 0; }
+  .as-ref { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .as-ref dd { margin-bottom: var(--s2); }
   .as-head { flex-direction: column; align-items: flex-start; }
   .as-head .side { text-align: left; }
 }

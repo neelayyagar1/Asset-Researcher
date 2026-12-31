@@ -666,7 +666,7 @@ def test_no_store_is_a_setup_message_not_a_traceback(tmp_path, monkeypatch):
 def test_a_passphrase_stands_in_front_of_all_of_it(store_path, monkeypatch):
     monkeypatch.setenv("DEMO_PASSPHRASE", PHRASE)
     at = AppTest.from_file(APP, default_timeout=90).run()
-    assert "Enter the passphrase you were sent" in page_text(at)
+    assert "Please sign in" in page_text(at)
     assert "Quality compounder" not in page_text(at), "the app rendered behind the gate"
     at.text_input(key="gate_input").set_value("not it")
     at = at.button[0].click().run()
@@ -771,7 +771,7 @@ def test_drafting_does_not_put_a_gate_up_in_the_middle_of_a_session(store_path, 
         ))
         assert "DEMO_PASSPHRASE" not in os.environ
         at = at.run()
-        assert "Enter the passphrase" not in page_text(at)
+        assert "Please sign in" not in page_text(at)
         assert "New criterion" in page_text(at)
     finally:
         os.environ.pop("DEMO_PASSPHRASE", None)
@@ -948,3 +948,16 @@ def test_inside_the_site_the_address_keeps_the_product_and_the_token(store_path)
         "app": ["screener"], "k": ["a-token"], "view": ["Company"], "company": ["GROW"]}
     assert 'href="?k=a-token"' in " ".join(str(m.value) for m in at.markdown), \
         "the name in the bar leads back to the door"
+
+
+def test_the_loading_notice_is_drawn_once_not_on_every_click():
+    """It used to be drawn and cleared on every run of the script: a
+    block with a third of the window above it appeared at the top of the
+    page and went again, and the page jumped under it on every click."""
+    source = pathlib.Path(APP).read_text(encoding="utf-8")
+    drawn = source.index("_waiting.markdown(ui.loading()")
+    guard = source.rindex("if _VERSION not in _read:", 0, drawn)
+    assert drawn - guard < 120, "the notice is only for a first read of the data"
+    at = AppTest.from_file(APP, default_timeout=90).run()
+    at.run()
+    assert "Reading the filings" not in page_text(at)

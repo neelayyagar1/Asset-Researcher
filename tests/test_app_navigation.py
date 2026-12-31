@@ -59,7 +59,7 @@ def _unlock(at):
 def test_the_gate_stops_an_unauthenticated_visitor(monkeypatch):
     at = _app(monkeypatch).run()
     text = page_text(at)
-    assert "Asset Researcher" in text
+    assert "Please sign in" in text
     # Nothing that spends money is on the page.
     assert not any(START_LABEL in lab for lab in _labels(at))
 
